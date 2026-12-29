@@ -96,12 +96,21 @@ final class Updater {
         return app
     }
 
-    /// Opens the new version in the background once this one has quit.
+    /// Opens the new version in the background once this one has quit. macOS needs a moment
+    /// to notice that it has, and refuses to open the app until then.
     private func restart() {
         let relaunch = Process()
         relaunch.executableURL = URL(filePath: "/bin/sh")
         relaunch.arguments = [
-            "-c", "while kill -0 \"$0\" 2>/dev/null; do sleep 0.1; done; open -g \"$1\"",
+            "-c",
+            """
+            while kill -0 "$0" 2>/dev/null; do sleep 0.1; done
+            for attempt in 1 2 3 4 5 6 7 8 9 10; do
+                sleep 1
+                pgrep -qf "^$1/Contents/MacOS/" && exit
+                open -g "$1"
+            done
+            """,
             "\(ProcessInfo.processInfo.processIdentifier)", Bundle.main.bundleURL.path,
         ]
         do {
