@@ -1,0 +1,38 @@
+import Foundation
+
+/// A point worth mentioning while a task runs.
+nonisolated struct Milestone: Equatable {
+    /// Seconds left when it is reached.
+    let remaining: Int
+    let text: String
+
+    /// The milestones of a task, first to last. When two would come close together, only
+    /// the more important one stays.
+    static func all(minutes: Int) -> [Milestone] {
+        let total = minutes * 60
+        let tenth = max(1, Int((Double(minutes) / 10).rounded()))
+        let byImportance = [
+            Milestone(remaining: 0, text: "Done"),
+            Milestone(remaining: total / 2, text: "Halfway"),
+            Milestone(remaining: tenth * 60, text: left(tenth)),
+            Milestone(remaining: 15 * 60, text: left(15)),
+        ]
+        let closest = min(max(60, total / 20), 5 * 60)
+        var kept: [Milestone] = []
+        for milestone in byImportance where milestone.remaining < total {
+            if kept.allSatisfy({ abs($0.remaining - milestone.remaining) >= closest }) {
+                kept.append(milestone)
+            }
+        }
+        return kept.sorted { $0.remaining > $1.remaining }
+    }
+
+    /// The latest one reached as the time left went from one value to another.
+    static func reached(minutes: Int, from before: Int, to now: Int) -> Milestone? {
+        all(minutes: minutes).last { before > $0.remaining && now <= $0.remaining }
+    }
+
+    private static func left(_ minutes: Int) -> String {
+        "\(minutes) \(minutes == 1 ? "minute" : "minutes") left"
+    }
+}

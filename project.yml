@@ -1,0 +1,28 @@
+name: TimeBlocks
+options:
+  deploymentTarget:
+    macOS: "26.0"
+targets:
+  TimeBlocks:
+    type: application
+    platform: macOS
+    sources: [TimeBlocks]
+    info:
+      path: TimeBlocks/Info.plist
+      properties:
+        LSUIElement: true
+        CFBundleDisplayName: Time Blocks
+        LSApplicationCategoryType: public.app-category.productivity
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+    settings:
+      base:
+        PRODUCT_NAME: Time Blocks
+        PRODUCT_MODULE_NAME: TimeBlocks
+        PRODUCT_BUNDLE_IDENTIFIER: com.arthur109.timeblocks
+        MARKETING_VERSION: "1.1"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual

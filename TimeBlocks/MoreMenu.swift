@@ -1,0 +1,36 @@
+import SwiftUI
+
+/// The three dots: everything that isn't about today's tasks.
+struct MoreMenu: View {
+    @Environment(TaskStore.self) private var store
+    @Environment(\.openSettings) private var openSettings
+    let showHistory: () -> Void
+
+    var body: some View {
+        Menu {
+            if !store.history.isEmpty {
+                Button("History", systemImage: "clock.arrow.circlepath", action: showHistory)
+            }
+            Button("Settings", systemImage: "gearshape") {
+                openSettings()
+                // Menu bar apps are never frontmost by themselves.
+                NSApp.activate()
+            }
+            Button("Quit") { NSApp.terminate(nil) }
+        } label: {
+            // There is no upright version of this symbol.
+            Image(systemName: "ellipsis")
+                .font(.system(size: 15, weight: .medium))
+                .rotationEffect(.degrees(90))
+                .frame(width: 3, height: 28)
+                .frame(width: 28, alignment: .trailing)
+                .contentShape(.rect)
+                .foregroundStyle(.secondary)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("More")
+    }
+}
