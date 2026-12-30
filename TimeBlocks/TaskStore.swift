@@ -60,6 +60,9 @@ final class TaskStore {
     /// Without any input for this long, the timer stops.
     static let idleLimit: TimeInterval = 10 * 60
 
+    /// Being away for no longer than this counts as working, without asking.
+    static let shortBreak: TimeInterval = 30
+
     private static let key = "state"
 
     private var state = State() {
@@ -97,9 +100,18 @@ final class TaskStore {
             MainActor.assumeIsolated { self?.refresh() }
         }
         let workspace = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
-                     NSWorkspace.willPowerOffNotification] {
-            workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        // Everything that means nobody is at the Mac: closing it, sleep, the screen turning off,
+        // another user, logging out, shutting down, locking and the screen saver.
+        let signsOfLeaving: [(NotificationCenter, Notification.Name)] = [
+            (workspace, NSWorkspace.willSleepNotification),
+            (workspace, NSWorkspace.screensDidSleepNotification),
+            (workspace, NSWorkspace.sessionDidResignActiveNotification),
+            (workspace, NSWorkspace.willPowerOffNotification),
+            (DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsLocked")),
+            (DistributedNotificationCenter.default(), Notification.Name("com.apple.screensaver.didstart")),
+        ]
+        for (center, name) in signsOfLeaving {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.suspend() }
             }
         }
@@ -183,6 +195,10 @@ final class TaskStore {
 
     /// Shown in the menu bar while there is no active task.
     var next: TaskItem? { today.first }
+
+    func hasAdded(since date: Date) -> Bool {
+        state.tasks.contains { $0.events?.contains { $0.kind == .created && $0.date >= date } == true }
+    }
 
     func isRunning(_ task: TaskItem) -> Bool {
         task.id == state.activeID && state.startedAt != nil
@@ -445,6 +461,7 @@ final class TaskStore {
         let lastInput = Date().addingTimeInterval(-secondsSinceInput())
         guard lastInput.timeIntervalSince(stoppedAt) > 1, isScreenInUse() else { return }
         returnTimer?.invalidate()
+        if Date().timeIntervalSince(stoppedAt) <= Self.shortBreak { return keepTime() }
         onOffer?(.keepTime(active, since: stoppedAt))
     }
 

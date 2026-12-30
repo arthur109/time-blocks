@@ -227,7 +227,7 @@ final class ScreenWatcher {
         settle()
         quietUntil = now().addingTimeInterval(Self.interval)
         ask(
-            "Still working on this?", task.title,
+            Bubble.stillWorking, task.title,
             { [weak self] in self?.confirm(look, for: task) },
             { [weak self] in
                 guard let self, self.store.running?.id == task.id else { return }
@@ -294,7 +294,7 @@ final class ScreenWatcher {
         quietUntil = now().addingTimeInterval(Self.interval)
         let key = "\(task.id)\n\(look.window)"
         ask(
-            "Working on this?", task.title,
+            Bubble.workingOnThis, task.title,
             { [weak self] in
                 guard let self, self.store.running == nil, self.store.today.contains(where: { $0.id == task.id }) else { return }
                 self.store.start(task)

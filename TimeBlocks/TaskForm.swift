@@ -4,6 +4,9 @@ import SwiftUI
 struct TaskForm: View {
     private enum Field { case title, time }
 
+    /// The same for every task, whatever was open before.
+    static let size = CGSize(width: 300, height: 104)
+
     /// Shown as the hint, and used when the time is left empty.
     private static let defaultMinutes = 45
 
@@ -70,11 +73,10 @@ struct TaskForm: View {
             .textFieldStyle(.plain)
             .padding(.horizontal, 10)
             .frame(maxHeight: .infinity)
-
+        }
+        .overlay(alignment: .bottomTrailing) {
             if back == nil {
-                MoreMenu(showHistory: showHistory)
-                    .padding(.trailing, 10)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                MoreMenu(showHistory: showHistory).padding(.trailing, 10)
             }
         }
         .onChange(of: focus) { old, _ in
@@ -87,6 +89,10 @@ struct TaskForm: View {
             // The field can only take focus once it is in the window.
             try? await Task.sleep(for: .milliseconds(50))
             focus = .title
+        }
+        // It can also be there before the panel opens.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { notification in
+            if (notification.object as? NSWindow)?.level == .popUpMenu, focus == nil { focus = .title }
         }
     }
 

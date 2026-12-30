@@ -8,6 +8,7 @@ struct SettingsView: View {
     @AppStorage(SwitchTiming.clearKey) private var minutesOffTask = SwitchTiming.clearDefault
     @AppStorage(SwitchTiming.unsureKey) private var minutesUnsure = SwitchTiming.unsureDefault
     @AppStorage(TrainingData.key) private var isCollecting = false
+    @AppStorage(DevMode.key) private var isDevMode = false
     @State private var isScreenAllowed = ScreenAccess.isAllowed
     /// What recognizing tasks on screen still needs on this Mac.
     @State private var missing = Self.missing
@@ -34,6 +35,8 @@ struct SettingsView: View {
             if !isScreenAllowed, isCollecting || missing == nil {
                 Button("Allow screen recording") { ScreenAccess.openSettings() }
             }
+
+            Toggle("Dev mode", isOn: $isDevMode)
 
             LabeledContent("Version \(Updater.version)") {
                 Button(updateTitle) { Task { await updater.update(isManual: true) } }

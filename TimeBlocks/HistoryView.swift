@@ -3,8 +3,7 @@ import SwiftUI
 /// Completed and archived tasks under the day that happened, the latest first.
 struct HistoryView: View {
     @Environment(TaskStore.self) private var store
-    /// How much taller than usual a row showing a long name in full is.
-    @Binding var extraHeight: CGFloat
+    let width: CGFloat
     @Binding var showsGraph: Bool
     /// The day to start at, when coming back from a task's details.
     let initialDay: Date?
@@ -12,21 +11,23 @@ struct HistoryView: View {
     let showDetails: (TaskItem) -> Void
     @State private var hovered: Date?
     @State private var hoveredTask: UUID?
-    /// The row showing a long name in full.
-    @State private var expanded: UUID?
 
-    private static let rowHeight = RowExpansion.rowHeight
     private static let barHeight: CGFloat = 32
     private static let headingHeight: CGFloat = 28
     private static let dayGap: CGFloat = 12
     private static let gridGap: CGFloat = 10
     private static let emptyDaysHeight: CGFloat = 28
 
-    static func height(of days: [HistoryDay], showsGraph: Bool) -> CGFloat {
-        let tasks = days.reduce(0) { $0 + $1.tasks.count }
-        return barHeight + (showsGraph ? HistoryGrid.height + gridGap : 0) + CGFloat(tasks) * rowHeight + CGFloat(days.count) * headingHeight
-            + CGFloat(max(days.count - 1, 0)) * dayGap
+    static func size(of days: [HistoryDay], showsGraph: Bool) -> CGSize {
+        let tasks = days.flatMap(\.tasks)
+        let width = RowSize.panelWidth(for: tasks.map { ($0.title, HistoryRow.trailingWidth(of: $0)) })
+        let rows = tasks.reduce(0) {
+            $0 + RowSize.height(of: $1.title, trailingWidth: HistoryRow.trailingWidth(of: $1), panelWidth: width)
+        }
+        let height = barHeight + (showsGraph ? HistoryGrid.height + gridGap : 0) + rows
+            + CGFloat(days.count) * headingHeight + CGFloat(max(days.count - 1, 0)) * dayGap
             + CGFloat(days.count { $0.emptyDays > 0 }) * emptyDaysHeight + PanelView.inset
+        return CGSize(width: width, height: height)
     }
 
     var body: some View {
@@ -55,7 +56,7 @@ struct HistoryView: View {
 
             ScrollViewReader { scroller in
                 if showsGraph {
-                    HistoryGrid(days: store.history, hovered: $hovered) { date in
+                    HistoryGrid(days: store.history, width: width - RowSize.margins, hovered: $hovered) { date in
                         withAnimation(.quick) { scroll(scroller, to: date) }
                     }
                     .padding(.horizontal, 10)
@@ -68,15 +69,6 @@ struct HistoryView: View {
                 }
             }
         }
-        .onChange(of: grownBy, initial: true) { _, height in
-            withAnimation(.quick) { extraHeight = height }
-        }
-    }
-
-    private var grownBy: CGFloat {
-        guard let expanded, let task = store.history.lazy.flatMap(\.tasks).first(where: { $0.id == expanded })
-        else { return 0 }
-        return (HistoryRow.expansion(of: task)?.height ?? Self.rowHeight) - Self.rowHeight
     }
 
     /// A day without history is covered by the line under the next day that has some.
@@ -112,16 +104,11 @@ struct HistoryView: View {
                             HistoryRow(
                                 task: task,
                                 isHovered: hoveredTask == task.id,
-                                expansion: expanded == task.id ? HistoryRow.expansion(of: task) : nil,
-                                restore: {
-                                    withAnimation(.quick) {
-                                        expanded = nil
-                                        store.restore(task)
-                                    }
-                                },
+                                panelWidth: width,
+                                restore: { withAnimation(.quick) { store.restore(task) } },
                                 showDetails: { showDetails(task) }
                             )
-                            .rowHover(task.id, hovered: $hoveredTask, expanded: $expanded)
+                            .rowHover(task.id, hovered: $hoveredTask)
                             .transition(.opacity)
                         }
 
@@ -161,17 +148,17 @@ extension HistoryDay {
 private struct HistoryRow: View {
     let task: TaskItem
     let isHovered: Bool
-    let expansion: RowExpansion?
+    let panelWidth: CGFloat
     let restore: () -> Void
     let showDetails: () -> Void
 
     var body: some View {
-        ExpandingRow(
+        Row(
             title: task.title,
             titleStyle: .primary,
-            expansion: expansion,
-            markWidth: RowExpansion.markWidth,
-            trailingWidth: RowExpansion.width(of: Self.spent(on: task))
+            showsMark: true,
+            trailingWidth: Self.trailingWidth(of: task),
+            panelWidth: panelWidth
         ) {
             Button {
                 // The next task may have just moved up under the pointer.
@@ -202,9 +189,8 @@ private struct HistoryRow: View {
         DurationText.string(spent: task.tracked)
     }
 
-    /// How the row grows while hovered, or nil if the name fits.
-    static func expansion(of task: TaskItem) -> RowExpansion? {
-        RowExpansion(title: task.title, trailingWidth: RowExpansion.width(of: spent(on: task)))
+    static func trailingWidth(of task: TaskItem) -> CGFloat {
+        RowSize.width(of: spent(on: task))
     }
 
     private var detailStyle: HierarchicalShapeStyle { isHovered ? .primary : .secondary }

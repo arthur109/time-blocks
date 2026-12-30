@@ -4,6 +4,8 @@ import SwiftUI
 struct MoreMenu: View {
     @Environment(TaskStore.self) private var store
     @Environment(\.openSettings) private var openSettings
+    @Environment(DevMode.self) private var devMode
+    @AppStorage(DevMode.key) private var isDevMode = false
     let showHistory: () -> Void
 
     var body: some View {
@@ -15,6 +17,13 @@ struct MoreMenu: View {
                 openSettings()
                 // Menu bar apps are never frontmost by themselves.
                 NSApp.activate()
+            }
+            if isDevMode {
+                Menu("Dev mode", systemImage: "hammer") {
+                    ForEach(devMode.triggers) { trigger in
+                        Button(trigger.name, action: trigger.run)
+                    }
+                }
             }
             Button("Quit") { NSApp.terminate(nil) }
         } label: {

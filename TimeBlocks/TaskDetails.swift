@@ -9,6 +9,11 @@ struct TaskDetails: View {
 
     private static let barHeight: CGFloat = 32
 
+    static func width(for task: TaskItem) -> CGFloat {
+        let title = RowSize.width(of: task.title, size: 17, weight: .semibold) + 1 + RowSize.margins
+        return min(max(title, RowSize.panelWidths.lowerBound), RowSize.panelWidths.upperBound)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             IconButton(title: "Back", symbol: "chevron.left", size: 13, edge: .leading, action: back)
@@ -141,7 +146,7 @@ nonisolated enum TaskFacts {
         case .resumed: "Resumed"
         case .paused: "Paused"
         case .idle: "No activity"
-        case .slept: "Mac asleep"
+        case .slept: "Away"
         case .quit: "App quit"
         case .planned: "Planned \(DurationText.string(minutes: event.minutes ?? 0))"
         case .reset: "Reset"

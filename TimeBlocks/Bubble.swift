@@ -8,8 +8,16 @@ struct BubbleMessage {
     var progress: Double?
     /// Shows what pressing it does.
     var symbol: String?
-    /// Has a Yes and a No to press instead.
-    var isQuestion = false
+    /// Has two answers to press instead.
+    var answers: Answers?
+
+    struct Answers {
+        var no = "No"
+        var yes = "Yes"
+        var yesSymbol: String?
+        /// Under the text rather than beside it.
+        var isBelow = false
+    }
 }
 
 /// A message that drops out of the menu bar item and goes back up by itself. It never takes
@@ -48,14 +56,27 @@ final class Bubble {
         _ question: @autoclosure @escaping () -> String, about caption: String,
         yes: @escaping () -> Void, no: @escaping () -> Void, onIgnore: @escaping () -> Void
     ) {
-        show({ BubbleMessage(caption: caption, text: question(), isQuestion: true) }, onAnswer: { $0 ? yes() : no() }, onIgnore: onIgnore)
+        show({ BubbleMessage(caption: caption, text: question(), answers: .init()) }, onAnswer: { $0 ? yes() : no() }, onIgnore: onIgnore)
     }
+
+    func askForPlan(add: @escaping () -> Void) {
+        let answers = BubbleMessage.Answers(no: "Nothing", yes: "Add something", yesSymbol: "plus", isBelow: true)
+        show({ BubbleMessage(text: "What’s the plan for today?", answers: answers) }, onAnswer: { if $0 { add() } }, onIgnore: nil)
+    }
+
+    /// Showing something, or waiting to.
+    private(set) var isBusy = false
+    /// How many there have been, to tell whether another one took over.
+    private(set) var count = 0
 
     /// The message is made when it appears, so times in it are right.
     private func show(_ message: @escaping () -> BubbleMessage, onAnswer: ((Bool) -> Void)?, onIgnore: (() -> Void)?) {
         showing?.cancel()
         panel?.orderOut(nil)
+        isBusy = true
+        count += 1
         showing = Task {
+            defer { if !Task.isCancelled { isBusy = false } }
             let reached = Date()
             await leaving?.value
             guard !Task.isCancelled else { return }
@@ -83,6 +104,7 @@ final class Bubble {
 
     func hide() {
         showing?.cancel()
+        isBusy = false
         guard let panel, let state else { return }
         self.panel = nil
         self.state = nil
@@ -183,7 +205,9 @@ struct BubbleView: View {
     }
 
     private var label: some View {
-        HStack(spacing: 20) {
+        let isBelow = message.answers?.isBelow == true
+        let layout = isBelow ? AnyLayout(VStackLayout(spacing: 14)) : AnyLayout(HStackLayout(spacing: 20))
+        return layout {
             VStack(alignment: .leading, spacing: 1) {
                 if let caption = message.caption {
                     Text(caption)
@@ -219,34 +243,45 @@ struct BubbleView: View {
                     .font(.system(size: 20))
                     .foregroundStyle(state.pointer == nil ? .secondary : .primary)
             }
-            if message.isQuestion {
+            if let answers = message.answers {
                 HStack(spacing: 8) {
-                    AnswerButton(title: "No", pointer: state.pointer) { answer(false) }
-                    AnswerButton(title: "Yes", pointer: state.pointer) { answer(true) }
+                    AnswerButton(title: answers.no, pointer: state.pointer) { answer(false) }
+                    AnswerButton(title: answers.yes, symbol: answers.yesSymbol, pointer: state.pointer) { answer(true) }
                 }
             }
         }
         .fixedSize()
-        .padding(.leading, 28)
-        .padding(.trailing, message.isQuestion ? 16 : 28)
-        .padding(.vertical, message.caption == nil ? 15 : 11)
-        .glassEffect(.regular, in: PanelGlassCapsule())
+        .padding(.leading, isBelow ? Self.belowInset : 28)
+        .padding(.trailing, isBelow ? Self.belowInset : message.answers != nil ? 16 : 28)
+        .padding(.top, message.caption != nil ? 11 : 15)
+        .padding(.bottom, isBelow ? Self.belowInset : message.caption != nil ? 11 : 15)
+        .glassEffect(.regular, in: PanelGlass(cornerRadius: isBelow ? AnswerButton.height / 2 + Self.belowInset : nil))
     }
+
+    /// The same around the buttons on three sides, so their round ends follow the corners.
+    private static let belowInset: CGFloat = 14
 }
 
 private struct AnswerButton: View {
+    static let height: CGFloat = 34
+
     let title: String
+    var symbol: String?
     let pointer: CGPoint?
     let action: () -> Void
     @State private var frame = CGRect.zero
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 15, weight: .semibold))
-                .frame(width: 56, height: 34)
-                .background(isHovered ? .tertiary : .quaternary, in: .capsule)
-                .contentShape(.capsule)
+            HStack(spacing: 6) {
+                if let symbol { Image(systemName: symbol) }
+                Text(title)
+            }
+            .font(.system(size: 15, weight: .semibold))
+            .padding(.horizontal, 16)
+            .frame(minWidth: 56, minHeight: Self.height, maxHeight: Self.height)
+            .background(isHovered ? .tertiary : .quaternary, in: .capsule)
+            .contentShape(.capsule)
         }
         .buttonStyle(.plain)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
@@ -257,10 +292,13 @@ private struct AnswerButton: View {
 }
 
 /// Glass gets thinner and clearer the smaller its shape is. A point without any area, far
-/// below the capsule, makes this one count as big as the panel, so both look the same.
-private nonisolated struct PanelGlassCapsule: Shape {
+/// below the shape, makes this one count as big as the panel, so both look the same.
+private nonisolated struct PanelGlass: Shape {
+    /// Nil for a capsule.
+    let cornerRadius: CGFloat?
+
     func path(in rect: CGRect) -> Path {
-        var path = Capsule().path(in: rect)
+        var path = cornerRadius.map { RoundedRectangle(cornerRadius: $0).path(in: rect) } ?? Capsule().path(in: rect)
         let point = CGPoint(x: rect.midX, y: rect.minY + 240)
         path.move(to: point)
         path.addLine(to: point)

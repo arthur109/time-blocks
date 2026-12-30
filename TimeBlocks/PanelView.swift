@@ -1,12 +1,25 @@
 import SwiftUI
 
+/// Lets other parts of the app open the panel on the form for a new task.
+@Observable
+final class PanelRequest {
+    var wantsForm = false
+
+    func add() {
+        wantsForm = true
+        MenuBarItem.open()
+    }
+}
+
 /// The panel under the menu bar item. It slides between the task list and what opens over
 /// it: the form for adding or editing a task, and the history with each task's details.
 struct PanelView: View {
     private enum Screen { case list, form, history, details }
 
     @Environment(TaskStore.self) private var store
+    @Environment(PanelRequest.self) private var request
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pointer = Pointer()
     @State private var requested = Screen.list
     @State private var editing: TaskItem?
     @State private var viewing: TaskItem?
@@ -14,7 +27,6 @@ struct PanelView: View {
     /// New for every opening, so a form that is still sliding away is never reused.
     @State private var formID = UUID()
     @State private var isDragging = false
-    @State private var extraHeight: CGFloat = 0
     @State private var detailsHeight: CGFloat = 0
 
     /// Space between the panel's edge and its rows. The screens apply it at the sides, so
@@ -35,34 +47,30 @@ struct PanelView: View {
         }
     }
 
-    private var height: CGFloat {
-        let content = switch screen {
-        case .history: HistoryView.height(of: store.history, showsGraph: showsGraph)
-        case .details: detailsHeight
-        case .list, .form: TaskList.height(
-            tasks: store.today.count + store.tomorrow.count,
-            isDone: store.isDoneForToday,
-            showsTomorrow: isDragging || !store.tomorrow.isEmpty
-        )
+    private var size: CGSize {
+        var size = switch screen {
+        case .list: TaskList.size(in: store, isDragging: isDragging)
+        case .form: TaskForm.size
+        case .history: HistoryView.size(of: store.history, showsGraph: showsGraph)
+        case .details: CGSize(width: viewing.map(TaskDetails.width) ?? 0, height: detailsHeight)
         }
-        let height = min(max(content, 114), screen == .history || screen == .details ? 480 : 400)
-        guard screen == .list || screen == .history else { return height }
-        // Long names shown in full may push it past its usual limit, but not off the screen.
-        let slack = max(0, height - content)
-        return min(height + max(0, extraHeight - slack), max(height, (NSScreen.main?.visibleFrame.height ?? 800) - 40))
+        if screen != .form { size.height = min(max(size.height, 114), screen == .list ? 400 : 480) }
+        return size
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
+        let size = size
+        ZStack(alignment: .topLeading) {
             switch screen {
             case .list:
                 TaskList(
                     isDragging: $isDragging,
-                    extraHeight: $extraHeight,
+                    width: size.width,
                     add: { openForm(nil) },
                     edit: { openForm($0) },
                     showHistory: showHistory
                 )
+                .frame(width: size.width)
                 .transition(slide(from: .leading))
             case .form:
                 let task = requested == .form ? editing : nil
@@ -74,11 +82,12 @@ struct PanelView: View {
                     save(task, title: title, minutes: minutes)
                 }
                 .padding([.horizontal, .bottom], Self.inset)
+                .frame(width: size.width, height: size.height)
                 .id(formID)
                 .transition(slide(from: .trailing))
             case .history:
                 HistoryView(
-                    extraHeight: $extraHeight,
+                    width: size.width,
                     showsGraph: $showsGraph,
                     initialDay: viewing.map { Calendar.current.startOfDay(for: $0.closedAt) },
                     back: { show(.list) },
@@ -88,20 +97,30 @@ struct PanelView: View {
                     }
                 )
                 .padding([.horizontal, .bottom], Self.inset)
+                .frame(width: size.width)
                 .transition(slide(from: requested == .details ? .leading : .trailing))
             case .details:
                 if let viewing {
                     TaskDetails(task: viewing, fullHeight: $detailsHeight, back: { show(.history) })
                         .padding([.horizontal, .bottom], Self.inset)
+                        .frame(width: size.width)
                         .transition(slide(from: .trailing))
                 }
             }
         }
-        .frame(height: height, alignment: .top)
+        // Each screen keeps its own size while the panel changes to that of the next one.
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
         .clipped()
         .padding(.top, Self.inset)
-        .frame(width: 260)
+        .animation(.quick, value: size)
+        .background { PointerReader(pointer: pointer) }
+        .environment(pointer)
         .onAppear { store.refresh() }
+        .onChange(of: request.wantsForm, initial: true) {
+            guard request.wantsForm else { return }
+            request.wantsForm = false
+            openForm(nil)
+        }
     }
 
     private func slide(from edge: Edge) -> AnyTransition {
