@@ -1,5 +1,5 @@
+import CoreGraphics
 import FoundationModels
-import ScreenCaptureKit
 
 /// What the person is doing, as far as the window in front shows it.
 nonisolated struct Look: Sendable {
@@ -25,12 +25,21 @@ nonisolated enum ScreenReader {
         return model.isAvailable && model.capabilities.contains(.vision)
     }
 
+    /// What it takes to become available, in short.
+    static var missing: String? {
+        switch SystemLanguageModel.default.availability {
+        case .available: isAvailable ? nil : "Apple’s model can’t see pictures on this Mac"
+        case .unavailable(.appleIntelligenceNotEnabled): "Apple Intelligence is off"
+        case .unavailable(.modelNotReady): "Apple Intelligence isn’t ready yet"
+        case .unavailable: "Apple Intelligence isn’t supported on this Mac"
+        }
+    }
+
     // MARK: Looking
 
-    /// Nil without a window to look at. Only call this with permission to record the screen,
-    /// or macOS asks for it.
+    /// Nil without a window to look at. This needs `ScreenAccess`.
     static func look() async -> Look? {
-        guard let front = await front() else { return nil }
+        guard let front = await FrontWindow.current() else { return nil }
         var look = Look(app: front.app, title: front.title)
         guard let picture = front.picture else { return look }
         if let seen = await describe(picture, app: look.app, title: look.title) {
@@ -39,51 +48,6 @@ nonisolated enum ScreenReader {
             look.isEntertainment = seen.kind == .entertainment
         }
         return look
-    }
-
-    struct Front {
-        let app: String
-        let bundle: String
-        let title: String
-        let picture: CGImage?
-    }
-
-    /// The window in front, with the same permission needed as for a look.
-    static func front() async -> Front? {
-        guard let app = NSWorkspace.shared.frontmostApplication, app != .current,
-              let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true),
-              let window = frontWindow(of: app.processIdentifier, in: content.windows) else { return nil }
-        return Front(
-            app: app.localizedName ?? "", bundle: app.bundleIdentifier ?? "",
-            title: String((window.title ?? "").prefix(200)), picture: await picture(of: window)
-        )
-    }
-
-    private static func frontWindow(of pid: pid_t, in windows: [SCWindow]) -> SCWindow? {
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-        // From front to back. Small ones are tooltips, palettes and the like.
-        let front = (list as? [[CFString: Any]] ?? []).compactMap { $0[kCGWindowNumber] as? CGWindowID }
-        let own = windows.filter {
-            $0.owningApplication?.processID == pid && $0.windowLayer == 0
-                && $0.frame.width >= 300 && $0.frame.height >= 200
-        }
-        return front.lazy.compactMap { id in own.first { $0.windowID == id } }.first ?? own.first
-    }
-
-    private static func picture(of window: SCWindow) async -> CGImage? {
-        let filter = SCContentFilter(desktopIndependentWindow: window)
-        let size = CGSize(
-            width: filter.contentRect.width * Double(filter.pointPixelScale),
-            height: filter.contentRect.height * Double(filter.pointPixelScale)
-        )
-        guard size.width > 0, size.height > 0 else { return nil }
-        let scale = min(1, 1536 / max(size.width, size.height))
-        let configuration = SCStreamConfiguration()
-        configuration.width = Int(size.width * scale)
-        configuration.height = Int(size.height * scale)
-        configuration.showsCursor = false
-        configuration.ignoreShadowsSingleWindow = true
-        return try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
     }
 
     @Generable enum Kind: String {

@@ -4,7 +4,6 @@ import UniformTypeIdentifiers
 
 /// Saves what is on screen during tasks, to test recognizing them on real work. Only with the
 /// setting on, only on this Mac, and only for a month.
-@available(macOS 27.0, *)
 final class TrainingData {
     static let key = "collectsTrainingData"
 
@@ -62,8 +61,8 @@ final class TrainingData {
         }
         guard UserDefaults.standard.bool(forKey: Self.key), let last,
               last.stoppedAt.map({ -$0.timeIntervalSinceNow < Self.afterTask }) ?? true,
-              CGPreflightScreenCaptureAccess(), TaskStore.systemIsScreenInUse(), Self.hasRoom,
-              let front = await ScreenReader.front(), let picture = front.picture,
+              ScreenAccess.isAllowed, TaskStore.systemIsScreenInUse(), Self.hasRoom,
+              let front = await FrontWindow.current(), let picture = front.picture,
               !Self.skipped.contains(front.bundle) else { return }
         let date = Date()
         let day = Self.folder.appending(path: date.formatted(Self.format.year().month().day()))

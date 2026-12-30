@@ -74,15 +74,15 @@ final class ScreenWatcher {
 
     /// Someone is using the Mac, and not this app.
     static func systemIsPresent() -> Bool {
-        CGPreflightScreenCaptureAccess() && !MenuBarItem.isPanelOpen && TaskStore.systemIsScreenInUse()
+        ScreenAccess.isAllowed && !MenuBarItem.isPanelOpen && TaskStore.systemIsScreenInUse()
             && TaskStore.systemSecondsSinceInput() < presence
     }
 
     func start() {
         watching = Task { [weak self] in
-            // The model may still be loading right after login.
-            while !ScreenReader.isAvailable { try? await Task.sleep(for: .seconds(Self.interval)) }
-            self?.askForAccess()
+            // The model may still be loading or downloading.
+            while !ScreenReader.isAvailable { try? await Task.sleep(for: .seconds(30), tolerance: .seconds(5)) }
+            if !ScreenAccess.wasAskedFor { ScreenAccess.ask() }
             self?.followSwitches()
             var wait = Self.interval
             while !Task.isCancelled {
@@ -120,18 +120,6 @@ final class ScreenWatcher {
             guard !Task.isCancelled, NSWorkspace.shared.frontmostApplication?.processIdentifier != seenApp else { return }
             hasSwitched = true
             waiting?.cancel()
-        }
-    }
-
-    /// macOS asks once, and reopens the app after the person allowed it.
-    private func askForAccess() {
-        let key = "askedToSeeScreen"
-        if CGPreflightScreenCaptureAccess() {
-            if UserDefaults.standard.bool(forKey: key) { store.continueAfterReopening() }
-            UserDefaults.standard.removeObject(forKey: key)
-        } else if !UserDefaults.standard.bool(forKey: key) {
-            UserDefaults.standard.set(true, forKey: key)
-            CGRequestScreenCaptureAccess()
         }
     }
 
@@ -217,8 +205,7 @@ final class ScreenWatcher {
         let since = strayedSince ?? time
         strayedSince = since
         unsure += 1
-        let sensitivity = Sensitivity.chosen
-        let rest = (finding == .elsewhere ? sensitivity.sideTrip : sensitivity.unclearSideTrip) - time.timeIntervalSince(since)
+        let rest = (finding == .elsewhere ? SwitchTiming.clear : SwitchTiming.unsure) - time.timeIntervalSince(since)
         guard unsure >= 2, rest <= 0 else { return min(max(rest, Self.secondLook), Self.interval) }
         guard now() >= quietUntil else { return Self.interval }
         settle()

@@ -39,10 +39,11 @@ struct TimeBlocksApp: App {
             }
             screenWatcher.start()
             watcher = screenWatcher
-            TrainingData(store: store).start()
         } else {
             watcher = nil
         }
+        Task { ScreenAccess.continueAfterReopening(store) }
+        TrainingData(store: store).start()
         _store = State(initialValue: store)
         _updater = State(initialValue: Updater { store.prepareForRestart() })
     }

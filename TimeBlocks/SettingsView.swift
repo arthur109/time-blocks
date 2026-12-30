@@ -5,7 +5,12 @@ struct SettingsView: View {
     @Environment(Updater.self) private var updater
     @State private var status = SMAppService.mainApp.status
     @State private var errorMessage: String?
-    @AppStorage(Sensitivity.key) private var sensitivity = Sensitivity.medium
+    @AppStorage(SwitchTiming.clearKey) private var minutesOffTask = SwitchTiming.clearDefault
+    @AppStorage(SwitchTiming.unsureKey) private var minutesUnsure = SwitchTiming.unsureDefault
+    @AppStorage(TrainingData.key) private var isCollecting = false
+    @State private var isScreenAllowed = ScreenAccess.isAllowed
+    /// What recognizing tasks on screen still needs on this Mac.
+    @State private var missing = Self.missing
 
     var body: some View {
         Form {
@@ -20,11 +25,14 @@ struct SettingsView: View {
                 Text(errorMessage).foregroundStyle(.red)
             }
 
-            if #available(macOS 27.0, *), ScreenReader.isAvailable {
-                Picker("Switch sensitivity", selection: $sensitivity) {
-                    ForEach(Sensitivity.allCases, id: \.self) { Text($0.title) }
-                }
-                CollectToggle()
+            timing
+            Toggle(isOn: $isCollecting) {
+                Text("Collect training data locally")
+                Text("Saves a screenshot every minute during tasks, for a month")
+            }
+            .onChange(of: isCollecting) { if isCollecting { ScreenAccess.ask() } }
+            if !isScreenAllowed, isCollecting || missing == nil {
+                Button("Allow screen recording") { ScreenAccess.openSettings() }
             }
 
             LabeledContent("Version \(Updater.version)") {
@@ -35,11 +43,33 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 300)
         .fixedSize(horizontal: false, vertical: true)
-        .onAppear { status = SMAppService.mainApp.status }
-        // It can also be changed in System Settings while this window is open.
+        .onAppear(perform: refresh)
+        // These can also be changed in System Settings while this window is open.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            status = SMAppService.mainApp.status
+            refresh()
         }
+    }
+
+    @ViewBuilder private var timing: some View {
+        Stepper(value: $minutesOffTask, in: SwitchTiming.range, format: .number) {
+            Text("Minutes off task before asking")
+            if let missing { Text(missing) }
+        }
+        .disabled(missing != nil)
+        Stepper(value: $minutesUnsure, in: SwitchTiming.range, format: .number) {
+            Text("Minutes if unsure")
+        }
+        .disabled(missing != nil)
+    }
+
+    private static var missing: String? {
+        if #available(macOS 27.0, *) { ScreenReader.missing } else { "Needs macOS 27" }
+    }
+
+    private func refresh() {
+        status = SMAppService.mainApp.status
+        isScreenAllowed = ScreenAccess.isAllowed
+        missing = Self.missing
     }
 
     private var updateTitle: String {
@@ -64,17 +94,5 @@ struct SettingsView: View {
             errorMessage = error.localizedDescription
         }
         status = SMAppService.mainApp.status
-    }
-}
-
-@available(macOS 27.0, *)
-private struct CollectToggle: View {
-    @AppStorage(TrainingData.key) private var isOn = false
-
-    var body: some View {
-        Toggle(isOn: $isOn) {
-            Text("Collect training data locally")
-            Text("Saves a screenshot every minute during tasks, for a month")
-        }
     }
 }
