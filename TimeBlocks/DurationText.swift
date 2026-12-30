@@ -62,6 +62,19 @@ nonisolated enum DurationText {
         return string(minutes: Int((spent / 60).rounded()))
     }
 
+    /// "1 hour 12 minutes", or in seconds while it is under a minute.
+    static func words(seconds: Int) -> String {
+        let (hours, minutes) = Int((Double(seconds) / 60).rounded()).quotientAndRemainder(dividingBy: 60)
+        let parts = seconds < 60 ? [(seconds, "second")] : [(hours, "hour"), (minutes, "minute")]
+        return parts.filter { $0.0 > 0 }.map { "\($0) \($1)\($0 == 1 ? "" : "s")" }.joined(separator: " ")
+    }
+
+    /// The same, for after "the last": "minute" rather than "1 minute".
+    static func span(seconds: Int) -> String {
+        let words = words(seconds: max(1, seconds))
+        return words.hasPrefix("1 ") && words.count { $0 == " " } == 1 ? String(words.dropFirst(2)) : words
+    }
+
     /// A running clock: "24:13" or "1:05:12".
     static func clock(seconds: Int) -> String {
         Duration.seconds(seconds).formatted(

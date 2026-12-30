@@ -3,7 +3,7 @@ import SwiftUI
 /// Completed and archived tasks under the day that happened, the latest first.
 struct HistoryView: View {
     @Environment(TaskStore.self) private var store
-    /// How much taller the grown rows are than usual.
+    /// How much taller than usual a row showing a long name in full is.
     @Binding var extraHeight: CGFloat
     @Binding var showsGraph: Bool
     /// The day to start at, when coming back from a task's details.
@@ -12,8 +12,8 @@ struct HistoryView: View {
     let showDetails: (TaskItem) -> Void
     @State private var hovered: Date?
     @State private var hoveredTask: UUID?
-    /// Rows showing a long name in full, until the pointer leaves the panel.
-    @State private var expanded: [UUID: RowExpansion] = [:]
+    /// The row showing a long name in full.
+    @State private var expanded: UUID?
 
     private static let rowHeight = RowExpansion.rowHeight
     private static let barHeight: CGFloat = 32
@@ -68,15 +68,15 @@ struct HistoryView: View {
                 }
             }
         }
-        .contentShape(.rect)
-        .onHover { inside in
-            if !inside { withAnimation(.quick) { expanded = [:] } }
+        .onChange(of: grownBy, initial: true) { _, height in
+            withAnimation(.quick) { extraHeight = height }
         }
-        .onChange(of: expanded, initial: true) { _, expanded in
-            withAnimation(.quick) {
-                extraHeight = expanded.values.reduce(0) { $0 + $1.height - Self.rowHeight }
-            }
-        }
+    }
+
+    private var grownBy: CGFloat {
+        guard let expanded, let task = store.history.lazy.flatMap(\.tasks).first(where: { $0.id == expanded })
+        else { return 0 }
+        return (HistoryRow.expansion(of: task)?.height ?? Self.rowHeight) - Self.rowHeight
     }
 
     /// A day without history is covered by the line under the next day that has some.
@@ -112,25 +112,16 @@ struct HistoryView: View {
                             HistoryRow(
                                 task: task,
                                 isHovered: hoveredTask == task.id,
-                                expansion: expanded[task.id],
+                                expansion: expanded == task.id ? HistoryRow.expansion(of: task) : nil,
                                 restore: {
                                     withAnimation(.quick) {
-                                        expanded[task.id] = nil
+                                        expanded = nil
                                         store.restore(task)
                                     }
                                 },
                                 showDetails: { showDetails(task) }
                             )
-                            .onHover { inside in
-                                withAnimation(.quick) {
-                                    if inside {
-                                        hoveredTask = task.id
-                                        expanded[task.id] = HistoryRow.expansion(of: task)
-                                    } else if hoveredTask == task.id {
-                                        hoveredTask = nil
-                                    }
-                                }
-                            }
+                            .rowHover(task.id, hovered: $hoveredTask, expanded: $expanded)
                             .transition(.opacity)
                         }
 
@@ -186,24 +177,24 @@ private struct HistoryRow: View {
                 // The next task may have just moved up under the pointer.
                 if !NSApp.isRepeatClick { restore() }
             } label: {
-                Image(systemName: task.archivedAt == nil ? "checkmark.square.fill" : "archivebox")
+                Image(systemName: task.archivedAt == nil ? "checkmark.app.fill" : "archivebox")
                     .font(.system(size: task.archivedAt == nil ? 14 : 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(detailStyle)
                     .frame(width: 14, height: 16)
                     .padding(8)
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .padding(-8)
-            .accessibilityLabel(undoName)
+            .accessibilityLabel("Restore")
         } trailing: {
-            Text(Self.spent(on: task)).foregroundStyle(.secondary)
+            Text(Self.spent(on: task)).foregroundStyle(detailStyle)
         }
         .rowHighlight(isHovered)
         .onTapGesture { if !NSApp.isRepeatClick { showDetails() } }
         .accessibilityAction(named: "Details", showDetails)
         .contextMenu {
-            Button(undoName, systemImage: "arrow.uturn.backward", action: restore)
+            Button("Restore", systemImage: "arrow.uturn.backward", action: restore)
         }
     }
 
@@ -216,5 +207,5 @@ private struct HistoryRow: View {
         RowExpansion(title: task.title, trailingWidth: RowExpansion.width(of: spent(on: task)))
     }
 
-    private var undoName: String { task.archivedAt == nil ? "Uncomplete" : "Unarchive" }
+    private var detailStyle: HierarchicalShapeStyle { isHovered ? .primary : .secondary }
 }

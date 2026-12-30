@@ -55,7 +55,7 @@ final class Updater {
 
     /// Someone is in the panel or Settings, so a restart would be in their way.
     private var isInUse: Bool {
-        NSApp.isActive || NSApp.windows.contains { $0.isVisible && $0.level == .popUpMenu }
+        NSApp.isActive || MenuBarItem.isPanelOpen
     }
 
     private func download(_ path: String) async throws -> Data {

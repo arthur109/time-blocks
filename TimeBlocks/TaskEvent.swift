@@ -4,9 +4,9 @@ import Foundation
 nonisolated struct TaskEvent: Codable, Equatable {
     enum Kind: String, Codable {
         case created, started, paused, completed, archived, restored, reset
-        /// Paused by the app: no input, the Mac asleep or off, or the app quit.
+        /// Stopped by the app: no input, the Mac asleep or off, or the app quit.
         case idle, slept, quit
-        /// Started again by the app after sleep.
+        /// Started again after the app had stopped it.
         case resumed
         /// The planned time was edited.
         case planned

@@ -40,7 +40,7 @@ struct TaskDetails: View {
                     }
 
                     if TaskFacts.missesBeginning(task) {
-                        Text("Earlier starts and stops weren't recorded")
+                        Text("Earlier times not recorded")
                             .font(.system(size: 11))
                             .foregroundStyle(.tertiary)
                     }
@@ -147,7 +147,7 @@ nonisolated enum TaskFacts {
         case .reset: "Reset"
         case .completed: "Completed"
         case .archived: "Archived"
-        case .restored: "Brought back"
+        case .restored: "Restored"
         }
     }
 }

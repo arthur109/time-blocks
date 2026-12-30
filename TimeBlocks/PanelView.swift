@@ -20,6 +20,8 @@ struct PanelView: View {
     /// Space between the panel's edge and its rows. The screens apply it at the sides, so
     /// they slide, and draw their divider, from edge to edge.
     static let inset: CGFloat = 6
+    /// What macOS gives the panel. There is no way to ask for it.
+    static let cornerRadius: CGFloat = 16
 
     /// With nothing to show, the panel goes straight to the form. History closes once
     /// everything in it has been brought back.

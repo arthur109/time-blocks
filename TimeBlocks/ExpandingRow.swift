@@ -2,7 +2,7 @@ import SwiftUI
 
 /// How a row grows to show a name that would be cut off.
 struct RowExpansion: Equatable {
-    static let rowHeight: CGFloat = 32
+    static let rowHeight: CGFloat = 35
     static let line: CGFloat = 16
     static let markWidth: CGFloat = 22
     static let gap: CGFloat = 8
@@ -83,13 +83,66 @@ struct ExpandingRow<Mark: View, Trailing: View>: View {
     }
 }
 
+/// Highlights the row under the pointer, and shows a cut off name in full once the pointer
+/// has rested there. Both end as soon as it leaves.
+private struct RowHover: ViewModifier {
+    let id: UUID
+    @Binding var hovered: UUID?
+    @Binding var expanded: UUID?
+    @State private var expanding: Task<Void, Never>?
+
+    func body(content: Content) -> some View {
+        content.onHover { inside in
+            expanding?.cancel()
+            withAnimation(.quick) {
+                if inside {
+                    hovered = id
+                } else {
+                    if hovered == id { hovered = nil }
+                    if expanded == id { expanded = nil }
+                }
+            }
+            guard inside else { return }
+            expanding = Task {
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled else { return }
+                withAnimation(.quick) { expanded = id }
+            }
+        }
+        .onDisappear { expanding?.cancel() }
+    }
+}
+
+/// What a menu shows behind an item while its submenu is open.
+private struct SelectionMaterial: NSViewRepresentable {
+    let cornerRadius: CGFloat
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .selection
+        view.isEmphasized = false
+        view.blendingMode = .withinWindow
+        view.state = .active
+        view.wantsLayer = true
+        view.layer?.cornerRadius = cornerRadius
+        view.layer?.cornerCurve = .continuous
+        view.layer?.masksToBounds = true
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
 extension View {
-    /// The system's own highlight color for items in lists.
+    func rowHover(_ id: UUID, hovered: Binding<UUID?>, expanded: Binding<UUID?>) -> some View {
+        modifier(RowHover(id: id, hovered: hovered, expanded: expanded))
+    }
+
+    /// Its corners share their center with the panel's.
     func rowHighlight(_ isHighlighted: Bool) -> some View {
         background {
             if isHighlighted {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(Color(nsColor: .unemphasizedSelectedContentBackgroundColor))
+                SelectionMaterial(cornerRadius: PanelView.cornerRadius - PanelView.inset)
             }
         }
     }

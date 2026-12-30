@@ -18,16 +18,18 @@ struct TaskList: View {
 
     @Environment(TaskStore.self) private var store
     @Binding var isDragging: Bool
-    /// How much taller the grown rows are than usual.
+    /// How much taller than usual a row showing a long name in full is.
     @Binding var extraHeight: CGFloat
     let add: () -> Void
     let edit: (TaskItem) -> Void
     let showHistory: () -> Void
     @State private var hovered: UUID?
-    /// Rows showing a long name in full. They stay that way until the pointer leaves the
-    /// panel, because shrinking one would move the next row away from under the pointer.
-    @State private var expanded: Set<UUID> = []
+    /// The row showing a long name in full.
+    @State private var expanded: UUID?
     @State private var drag: Drag?
+    /// The task that was running when the list came up. It is shown first until the list
+    /// comes up again, so nothing moves on starting or pausing. Its own place stays saved.
+    @State private var first: UUID?
     /// Tasks showing their check before they leave the list.
     @State private var completing: [UUID: Task<Void, Never>] = [:]
 
@@ -47,20 +49,26 @@ struct TaskList: View {
     /// The Tomorrow heading only shows when it has tasks, or as a place to drag to.
     private var showsTomorrow: Bool { drag != nil || !store.tomorrow.isEmpty }
 
+    private var today: [UUID] {
+        let ids = store.today.map(\.id)
+        guard let first, ids.contains(first) else { return ids }
+        return [first] + ids.filter { $0 != first }
+    }
+
     private var entries: [Entry] {
         drag?.entries
-            ?? store.today.map { .task($0.id) } + [.tomorrow] + store.tomorrow.map { .task($0.id) }
+            ?? today.map(Entry.task) + [.tomorrow] + store.tomorrow.map { .task($0.id) }
     }
 
     private func expansion(of id: UUID) -> RowExpansion? {
-        guard drag == nil, expanded.contains(id),
+        guard drag == nil, expanded == id,
               let task = (store.today + store.tomorrow).first(where: { $0.id == id })
         else { return nil }
         return TaskRow.expansion(of: task, in: store)
     }
 
     private var grownBy: CGFloat {
-        expanded.reduce(0) { $0 + (expansion(of: $1)?.height ?? Self.rowHeight) - Self.rowHeight }
+        (expanded.flatMap(expansion)?.height ?? Self.rowHeight) - Self.rowHeight
     }
 
     private func height(of entry: Entry) -> CGFloat {
@@ -97,13 +105,22 @@ struct TaskList: View {
             .padding(.horizontal, 10 + PanelView.inset)
             .frame(height: Self.barHeight)
         }
-        .contentShape(.rect)
-        .onHover { inside in
-            if !inside { withAnimation(.quick) { expanded = [] } }
-        }
+        .onAppear(perform: putRunningFirst)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification), perform: panelChanged)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification), perform: panelChanged)
         .onChange(of: grownBy, initial: true) { _, height in
             withAnimation(.quick) { extraHeight = height }
         }
+    }
+
+    /// Once as the panel closes, so it is right from the first moment it opens, and once as
+    /// it opens, in case the timer stopped in between.
+    private func panelChanged(_ notification: Notification) {
+        if (notification.object as? NSWindow)?.level == .popUpMenu, drag == nil { putRunningFirst() }
+    }
+
+    private func putRunningFirst() {
+        first = store.active.flatMap { store.isRunning($0) ? $0.id : nil }
     }
 
     private var rows: some View {
@@ -145,14 +162,7 @@ struct TaskList: View {
                     expansion: expansion(of: task.id),
                     complete: { complete(task) }
                 )
-                    .onHover { inside in
-                        withAnimation(.quick) {
-                            if inside {
-                                hovered = task.id
-                                expanded.insert(task.id)
-                            } else if hovered == task.id { hovered = nil }
-                        }
-                    }
+                    .rowHover(task.id, hovered: $hovered, expanded: $expanded)
                     .gesture(pressing(task))
                     .contextMenu {
                         if store.progress(of: task) > 0 {
@@ -236,10 +246,15 @@ struct TaskList: View {
                     $0.compactMap { if case .task(let id) = $0 { id } else { nil } }
                 }
                 withAnimation(.quick) {
-                    store.arrange(today: ids[0], tomorrow: ids[1])
+                    if drag.id == first {
+                        self.first = nil
+                        store.arrange(today: ids[0], tomorrow: ids[1])
+                    } else {
+                        store.arrange(today: ids[0], tomorrow: ids[1], keeping: first)
+                    }
                     self.drag = nil
                     isDragging = false
-                    expanded = []
+                    expanded = nil
                 }
             }
     }
@@ -262,16 +277,16 @@ private struct TaskRow: View {
     var body: some View {
         let running = store.isRunning(task)
         let showsButton = !isCompleting && (isActive || isHighlighted)
-
         let showsCheckbox = isHighlighted || isCompleting
+        // As in a menu, everything on the highlighted row stands out.
+        let detailStyle: HierarchicalShapeStyle = isHighlighted ? .primary : .secondary
 
         ExpandingRow(
             title: task.title,
             titleStyle: isCompleting ? .secondary : .primary,
             expansion: expansion,
-            // A grown name keeps its lines when the pointer moves on.
-            markWidth: showsCheckbox || expansion != nil ? RowExpansion.markWidth : 0,
-            trailingWidth: Self.trailingWidth(of: task, in: store, showsButton: showsButton || expansion != nil)
+            markWidth: showsCheckbox ? RowExpansion.markWidth : 0,
+            trailingWidth: Self.trailingWidth(of: task, in: store, showsButton: showsButton)
         ) {
             Checkbox(isChecked: isCompleting, action: complete)
                 .scaleEffect(showsCheckbox ? 1 : 0.5)
@@ -280,7 +295,7 @@ private struct TaskRow: View {
         } trailing: {
             HStack(spacing: 0) {
                 time
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(detailStyle)
                     .frame(width: Self.timeWidth(of: task, in: store), alignment: .trailing)
                     // Two lines of text sit higher than a line over a bar.
                     .offset(y: isOvertime ? -5 : 0)
@@ -288,7 +303,7 @@ private struct TaskRow: View {
                         if isOvertime {
                             Text("overtime")
                                 .font(.system(size: Self.overtimeSize))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(detailStyle)
                                 .fixedSize()
                                 .offset(y: 6)
                                 .transition(.opacity)
@@ -311,6 +326,7 @@ private struct TaskRow: View {
                         running ? store.pause() : store.start(task)
                     }
                 }
+                .foregroundStyle(detailStyle)
                 .opacity(showsButton ? 1 : 0)
                 .frame(width: showsButton ? Self.buttonWidth : 0, alignment: .trailing)
                 .allowsHitTesting(showsButton)
@@ -323,7 +339,7 @@ private struct TaskRow: View {
 
     private var time: some View {
         let left = store.remaining(of: task)
-        return Text(Self.time(of: task, in: store))
+        return Text(store.timeText(of: task))
             .contentTransition(.numericText(countsDown: left >= 0))
             .animation(.quick, value: left)
     }
@@ -331,16 +347,8 @@ private struct TaskRow: View {
     private static let buttonWidth: CGFloat = 20
     private static let overtimeSize: CGFloat = 9
 
-    /// The time left once started, or all the time spent once that has run out.
-    private static func time(of task: TaskItem, in store: TaskStore) -> String {
-        let left = store.remaining(of: task)
-        if left < 0 { return DurationText.clock(seconds: task.minutes * 60 - left) }
-        return store.active?.id == task.id || left < task.minutes * 60
-            ? DurationText.clock(seconds: left) : DurationText.string(minutes: task.minutes)
-    }
-
     private static func timeWidth(of task: TaskItem, in store: TaskStore) -> CGFloat {
-        let width = RowExpansion.width(of: time(of: task, in: store))
+        let width = RowExpansion.width(of: store.timeText(of: task))
         return store.remaining(of: task) < 0
             ? max(width, RowExpansion.width(of: "overtime", size: overtimeSize)) : width
     }
@@ -366,11 +374,10 @@ private struct Checkbox: View {
         } label: {
             ZStack {
                 if isChecked {
-                    Image(systemName: "checkmark.square.fill")
+                    Image(systemName: "checkmark.app.fill")
                         .transition(.scale(scale: 0.4).combined(with: .opacity))
                 } else {
-                    Image(systemName: "square")
-                        .foregroundStyle(.secondary)
+                    Image(systemName: "app")
                 }
             }
             .font(.system(size: 14))

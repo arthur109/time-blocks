@@ -13,6 +13,8 @@ nonisolated struct TaskItem: Codable, Identifiable, Equatable {
     var events: [TaskEvent]?
     /// Seconds tracked in finished stretches, not counting the one in progress.
     var tracked: TimeInterval = 0
+    /// Names seen on screen that give this task away, learned from the person's answers.
+    var details: [String]?
 
     var duration: TimeInterval { TimeInterval(minutes * 60) }
     mutating func log(_ kind: TaskEvent.Kind, at date: Date, minutes: Int? = nil) {
@@ -36,33 +38,55 @@ nonisolated struct HistoryDay: Identifiable {
 
 @Observable
 final class TaskStore {
+    /// What to ask after the app stopped the active task.
+    enum Offer {
+        /// Whether to count the time since it stopped after all.
+        case keepTime(TaskItem, since: Date)
+        /// Whether to start it again, without that time.
+        case resume(TaskItem)
+    }
+
     /// Everything that is saved. The start date is stored rather than a countdown,
     /// so the timer stays right however often it is refreshed.
     private struct State: Codable {
         var tasks: [TaskItem] = []
         var activeID: UUID?
         var startedAt: Date?
-        /// Set while the Mac is closed, asleep or shut down, to resume afterwards.
-        var resumesOnWake: Bool?
+        /// Until when the active task ran, if the app stopped it. Set until the person is
+        /// back and has answered, or ignored, what to do about it.
+        var stoppedByItselfAt: Date?
     }
 
-    /// Without any input for this long, the timer pauses.
-    static let idleLimit: TimeInterval = 5 * 60
+    /// Without any input for this long, the timer stops.
+    static let idleLimit: TimeInterval = 10 * 60
 
     private static let key = "state"
 
     private var state = State() {
-        didSet { save() }
+        didSet {
+            save()
+            if oldValue.stoppedByItselfAt != nil, state.stoppedByItselfAt == nil { withdrawOffer() }
+        }
     }
     private var now = Date()
     @ObservationIgnored private var timer: Timer?
+    /// Runs while waiting for the person to come back.
+    @ObservationIgnored private var returnTimer: Timer?
     @ObservationIgnored private var lastRemaining = 0
     @ObservationIgnored private var isRestarting = false
     @ObservationIgnored var onMilestone: ((Milestone) -> Void)?
+    /// Asks the person who is back what to do about the stopped task. Nil when that no
+    /// longer makes sense.
+    @ObservationIgnored var onOffer: ((Offer?) -> Void)?
     @ObservationIgnored private let secondsSinceInput: () -> TimeInterval
+    @ObservationIgnored private let isScreenInUse: () -> Bool
 
-    init(secondsSinceInput: @escaping () -> TimeInterval = TaskStore.systemSecondsSinceInput) {
+    init(
+        secondsSinceInput: @escaping () -> TimeInterval = TaskStore.systemSecondsSinceInput,
+        isScreenInUse: @escaping () -> Bool = TaskStore.systemIsScreenInUse
+    ) {
         self.secondsSinceInput = secondsSinceInput
+        self.isScreenInUse = isScreenInUse
         if let data = UserDefaults.standard.data(forKey: Self.key),
            let saved = try? JSONDecoder().decode(State.self, from: data) {
             state = saved
@@ -79,7 +103,7 @@ final class TaskStore {
                 MainActor.assumeIsolated { self?.suspend() }
             }
         }
-        // Quitting stops the clock. After a shutdown, it is already paused to resume later.
+        // Quitting stops the clock. After a shutdown, it is already stopped, to be offered later.
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -88,21 +112,23 @@ final class TaskStore {
                 self.pause(at: Date(), as: .quit)
             }
         }
-        // Screens only wake for a person, while the Mac also wakes briefly by itself.
-        workspace.addObserver(
-            forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.resumeAfterSleep() }
-        }
 
         if state.startedAt != nil { startTicking() }
-        resumeAfterSleep()
+        if state.stoppedByItselfAt != nil { waitForReturn() }
     }
 
     /// Keyboard, mouse and trackpad. Reading this needs no permission.
     nonisolated static func systemSecondsSinceInput() -> TimeInterval {
         let anyInput = CGEventType(rawValue: ~0)!
         return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
+    }
+
+    /// Not while the screen is off or locked, or someone else is logged in.
+    nonisolated static func systemIsScreenInUse() -> Bool {
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
+        return CGDisplayIsAsleep(CGMainDisplayID()) == 0
+            && session["CGSSessionScreenIsLocked"] as? Bool != true
+            && session[kCGSessionOnConsoleKey] as? Bool != false
     }
 
     // MARK: Reading
@@ -150,6 +176,14 @@ final class TaskStore {
         state.tasks.first { $0.id == state.activeID }
     }
 
+    var running: TaskItem? { state.startedAt == nil ? nil : active }
+
+    /// Stopped by the app, and the person hasn't said yet what to do about it.
+    var isAway: Bool { state.stoppedByItselfAt != nil }
+
+    /// Shown in the menu bar while there is no active task.
+    var next: TaskItem? { today.first }
+
     func isRunning(_ task: TaskItem) -> Bool {
         task.id == state.activeID && state.startedAt != nil
     }
@@ -163,6 +197,14 @@ final class TaskStore {
     /// is overtime.
     func remaining(of task: TaskItem) -> Int {
         Int((task.duration - elapsed(task)).rounded(.up))
+    }
+
+    /// The time left once started, or all the time spent once that has run out.
+    func timeText(of task: TaskItem) -> String {
+        let left = remaining(of: task)
+        if left < 0 { return DurationText.clock(seconds: task.minutes * 60 - left) }
+        return active?.id == task.id || left < task.minutes * 60
+            ? DurationText.clock(seconds: left) : DurationText.string(minutes: task.minutes)
     }
 
     private func elapsed(_ task: TaskItem) -> TimeInterval {
@@ -193,9 +235,16 @@ final class TaskStore {
         if state.activeID == task.id { lastRemaining = remaining(of: state.tasks[index]) }
     }
 
-    /// Puts the tasks in this order, moving them between the two days as needed.
-    func arrange(today: [UUID], tomorrow: [UUID]) {
+    /// Puts the tasks in this order, moving them between the two days as needed. One of
+    /// today's may be shown out of its place, and stays after the task it follows now.
+    func arrange(today: [UUID], tomorrow: [UUID], keeping: UUID? = nil) {
         now = Date()
+        var today = today
+        if let keeping, let index = today.firstIndex(of: keeping) {
+            today.remove(at: index)
+            let previous = self.today.prefix { $0.id != keeping }.last { today.contains($0.id) }
+            today.insert(keeping, at: previous.flatMap { today.firstIndex(of: $0.id) }.map { $0 + 1 } ?? 0)
+        }
         if let active = state.activeID, tomorrow.contains(active) { deactivate(as: .paused) }
         var next = state
         let moved = Set(today + tomorrow)
@@ -256,14 +305,17 @@ final class TaskStore {
         var next = state
         next.tasks[index].tracked = 0
         next.tasks[index].log(.reset, at: now)
-        if next.activeID == task.id, next.startedAt != nil { next.startedAt = now }
+        if next.activeID == task.id {
+            if next.startedAt != nil { next.startedAt = now }
+            next.stoppedByItselfAt = nil
+        }
         state = next
         if state.activeID == task.id { lastRemaining = remaining(of: state.tasks[index]) }
     }
 
     private func deactivate(as kind: TaskEvent.Kind? = nil) {
         pause(at: Date(), as: kind)
-        state.resumesOnWake = nil
+        state.stoppedByItselfAt = nil
         state.activeID = nil
     }
 
@@ -281,7 +333,7 @@ final class TaskStore {
         }
         next.activeID = task.id
         next.startedAt = now
-        next.resumesOnWake = nil
+        next.stoppedByItselfAt = nil
         state = next
         startTicking()
     }
@@ -291,7 +343,7 @@ final class TaskStore {
     }
 
     /// Without a kind, what comes next says why it stopped.
-    private func pause(at date: Date, as kind: TaskEvent.Kind?, resumesOnWake: Bool? = nil) {
+    private func pause(at date: Date, as kind: TaskEvent.Kind?, byItself: Bool = false) {
         now = date
         timer?.invalidate()
         timer = nil
@@ -302,8 +354,50 @@ final class TaskStore {
             if let kind { next.tasks[index].log(kind, at: date) }
         }
         next.startedAt = nil
-        next.resumesOnWake = resumesOnWake
+        next.stoppedByItselfAt = byItself ? date : nil
         state = next
+    }
+
+    /// Stops the running task at an earlier moment, so what came after isn't counted.
+    func stop(at date: Date) {
+        guard let startedAt = state.startedAt else { return }
+        pause(at: max(date, startedAt), as: .paused)
+        now = Date()
+    }
+
+    // MARK: Recognizing
+
+    /// Also what was learned from earlier tasks with the same name.
+    func details(of task: TaskItem) -> [String] {
+        let same = state.tasks.filter { $0.title.localizedCaseInsensitiveCompare(task.title) == .orderedSame }
+        var details: [String] = []
+        for detail in same.flatMap({ $0.details ?? [] }) where !details.contains(detail) { details.append(detail) }
+        return details
+    }
+
+    func remember(_ detail: String, for task: TaskItem) {
+        guard let index = state.tasks.firstIndex(where: { $0.id == task.id }), !details(of: task).contains(detail) else { return }
+        // The latest ones say the most about what it is now.
+        state.tasks[index].details = ((state.tasks[index].details ?? []) + [detail]).suffix(8)
+    }
+
+    func forgetDetails(of task: TaskItem, where isWrong: (String) -> Bool) {
+        for index in state.tasks.indices
+        where state.tasks[index].title.localizedCaseInsensitiveCompare(task.title) == .orderedSame {
+            state.tasks[index].details?.removeAll(where: isWrong)
+        }
+    }
+
+    /// macOS reopens the app after the person allowed it to see the screen. That isn't quitting.
+    func continueAfterReopening() {
+        guard state.startedAt == nil, let index = state.tasks.firstIndex(where: { $0.id == state.activeID }),
+              let last = state.tasks[index].events?.last, last.kind == .quit,
+              last.date.timeIntervalSinceNow > -60 else { return }
+        var next = state
+        next.tasks[index].events?.removeLast()
+        next.startedAt = last.date
+        state = next
+        startTicking()
     }
 
     /// The app is about to be replaced by a newer version, which carries on with the timer.
@@ -312,24 +406,84 @@ final class TaskStore {
     }
 
     private func suspend() {
-        if state.startedAt != nil { pause(at: Date(), as: .slept, resumesOnWake: true) }
+        if state.startedAt != nil {
+            stopByItself(as: .slept)
+        } else if state.stoppedByItselfAt != nil {
+            // Away again before answering, so ask again next time.
+            withdrawOffer()
+            waitForReturn()
+        }
     }
 
-    private func resumeAfterSleep() {
-        if state.resumesOnWake == true, let active { start(active, as: .resumed) }
+    /// Stops at the last input, so the time away isn't counted.
+    private func stopByItself(as kind: TaskEvent.Kind) {
+        pause(at: Date().addingTimeInterval(-idleTime), as: kind, byItself: true)
+        now = Date()
+        waitForReturn()
+    }
+
+    /// Input from before the start doesn't count, so starting begins a fresh wait.
+    private var idleTime: TimeInterval {
+        guard let startedAt = state.startedAt else { return 0 }
+        return max(0, min(secondsSinceInput(), Date().timeIntervalSince(startedAt)))
+    }
+
+    private func waitForReturn() {
+        returnTimer?.invalidate()
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.offerIfReturned() }
+        }
+        // The last touches while the Mac goes to sleep aren't a return.
+        timer.fireDate = Date().addingTimeInterval(3)
+        timer.tolerance = 0.3
+        RunLoop.main.add(timer, forMode: .common)
+        returnTimer = timer
+    }
+
+    private func offerIfReturned() {
+        guard let stoppedAt = state.stoppedByItselfAt, let active else { return withdrawOffer() }
+        let lastInput = Date().addingTimeInterval(-secondsSinceInput())
+        guard lastInput.timeIntervalSince(stoppedAt) > 1, isScreenInUse() else { return }
+        returnTimer?.invalidate()
+        onOffer?(.keepTime(active, since: stoppedAt))
+    }
+
+    private func withdrawOffer() {
+        returnTimer?.invalidate()
+        onOffer?(nil)
+    }
+
+    /// Carries on as if the task had never stopped.
+    func keepTime() {
+        guard let stoppedAt = state.stoppedByItselfAt,
+              let index = state.tasks.firstIndex(where: { $0.id == state.activeID }) else { return }
+        var next = state
+        if let stop = next.tasks[index].events?.lastIndex(where: { [.idle, .slept].contains($0.kind) }) {
+            next.tasks[index].events?.remove(at: stop)
+        }
+        next.startedAt = stoppedAt
+        next.stoppedByItselfAt = nil
+        state = next
+        startTicking()
+    }
+
+    /// The time away stays off, so what remains to ask is whether to start again.
+    func dropTime() {
+        if state.stoppedByItselfAt != nil, let active { onOffer?(.resume(active)) }
+    }
+
+    func acceptOffer() {
+        if state.stoppedByItselfAt != nil, let active { start(active, as: .resumed) }
+    }
+
+    /// The task stays stopped, and can still be started from the panel.
+    func ignoreOffer() {
+        state.stoppedByItselfAt = nil
     }
 
     func refresh() {
         now = Date()
-        if let startedAt = state.startedAt {
-            // Input from before the start doesn't count, so resuming begins a fresh wait.
-            let idle = min(secondsSinceInput(), now.timeIntervalSince(startedAt))
-            if idle >= Self.idleLimit {
-                // The time away isn't counted.
-                pause(at: now.addingTimeInterval(-idle), as: .idle)
-                now = Date()
-            }
-        }
+        if state.startedAt != nil, idleTime >= Self.idleLimit { stopByItself(as: .idle) }
         if state.startedAt != nil, let active {
             let left = remaining(of: active)
             if let milestone = Milestone.reached(minutes: active.minutes, from: lastRemaining, to: left) {

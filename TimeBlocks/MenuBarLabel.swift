@@ -1,5 +1,6 @@
 import SwiftUI
 
+/// The active task with its progress, or the next one when there is none.
 struct MenuBarLabel: View {
     let store: TaskStore
 
@@ -7,42 +8,65 @@ struct MenuBarLabel: View {
         if let task = store.active {
             let progress = store.progress(of: task)
             let paused = !store.isRunning(task)
-            Image(nsImage: Self.image(title: task.title, progress: progress, paused: paused))
-                .accessibilityLabel(
-                    "\(task.title), \(Int(progress * 100)) percent\(paused ? ", paused" : "")"
-                )
+            let isOvertime = store.remaining(of: task) < 0
+            Image(nsImage: MenuBarImage.active(
+                title: task.title, paused: paused, progress: isOvertime ? nil : progress
+            ))
+            .accessibilityLabel(
+                "\(task.title), \(isOvertime ? "overtime" : "\(Int(progress * 100)) percent")\(paused ? ", paused" : "")"
+            )
+        } else if let task = store.next {
+            Image(nsImage: MenuBarImage.next(title: task.title))
+                .accessibilityLabel("Next, \(task.title)")
         } else {
             Image(systemName: "square.stack")
                 .accessibilityLabel("Time Blocks")
         }
     }
+}
 
-    /// Menu bar labels only draw plain images and text, so the name and the bar under it
-    /// are drawn into a template image. macOS then tints it to suit the menu bar. The pause
-    /// symbol is part of the line of text: as tall as its capitals, on the same baseline.
-    static func image(title: String, progress: Double, paused: Bool) -> NSImage {
-        let font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = .byTruncatingTail
-        let text = NSAttributedString(string: title, attributes: [
-            .font: font,
-            .foregroundColor: NSColor.black,
-            .paragraphStyle: paragraph,
-        ])
-        let textSize = NSSize(width: min(ceil(text.size().width), 160), height: ceil(text.size().height))
+/// Menu bar labels only draw plain images and text, so what goes there is drawn into a
+/// template image. macOS then tints it to suit the menu bar.
+enum MenuBarImage {
+    private static let font = NSFont.systemFont(ofSize: 12, weight: .medium)
+    private static let smallFont = NSFont.systemFont(ofSize: 8.5, weight: .medium)
+    private static let maxTitleWidth: CGFloat = 160
+    private static let barHeight: CGFloat = 3
+
+    /// The name under a small "next", which mirrors the "overtime" under the active one.
+    static func next(title: String) -> NSImage {
+        let title = text(title)
+        let next = text("next", font: smallFont)
+        let nextWidth = ceil(next.size().width)
+        let titleWidth = min(ceil(title.size().width), maxTitleWidth)
+        let size = NSSize(width: max(titleWidth, nextWidth), height: ceil(title.size().height) + 6)
+        return image(size: size) { bounds in
+            title.draw(in: NSRect(
+                x: (bounds.width - titleWidth) / 2, y: 0, width: titleWidth, height: ceil(title.size().height)
+            ))
+            let baseline = font.capHeight - font.descender + 2.5
+            next.draw(at: NSPoint(x: (bounds.width - nextWidth) / 2, y: baseline + smallFont.descender))
+        }
+    }
+
+    /// The name over its progress, or over "overtime" when there is no more progress. The
+    /// pause symbol is part of the line of text: as tall as its capitals, on the same baseline.
+    static func active(title: String, paused: Bool, progress: Double?) -> NSImage {
+        let title = text(title)
+        let titleSize = NSSize(width: min(ceil(title.size().width), maxTitleWidth), height: ceil(title.size().height))
         let pauseBar = NSSize(width: 2.5, height: font.capHeight)
         let pauseGap: CGFloat = 2
         let pauseWidth = paused ? pauseBar.width * 2 + pauseGap + 4 : 0
-        let lineWidth = pauseWidth + textSize.width
-        let barHeight: CGFloat = 3
-        let gap: CGFloat = 2
+        let lineWidth = pauseWidth + titleSize.width
+        let overtime = text("overtime", font: smallFont)
+        let overtimeWidth = ceil(overtime.size().width)
+        let lineBottom: CGFloat = progress == nil ? 6 : barHeight + 2
 
-        let image = NSImage(
-            size: NSSize(width: max(lineWidth, 44), height: textSize.height + gap + barHeight),
-            flipped: false
-        ) { bounds in
+        let size = NSSize(
+            width: max(lineWidth, progress == nil ? overtimeWidth : 44), height: titleSize.height + lineBottom
+        )
+        return image(size: size) { bounds in
             let start = (bounds.width - lineWidth) / 2
-            let lineBottom = barHeight + gap
             NSColor.black.setFill()
             if paused {
                 let baseline = lineBottom - font.descender
@@ -53,15 +77,36 @@ struct MenuBarLabel: View {
                     ).fill()
                 }
             }
-            text.draw(in: NSRect(origin: NSPoint(x: start + pauseWidth, y: lineBottom), size: textSize))
+            title.draw(in: NSRect(origin: NSPoint(x: start + pauseWidth, y: lineBottom), size: titleSize))
 
-            let track = NSRect(x: 0, y: 0, width: bounds.width, height: barHeight)
-            let capsule = NSBezierPath(roundedRect: track, xRadius: barHeight / 2, yRadius: barHeight / 2)
-            NSColor.black.withAlphaComponent(0.25).setFill()
-            capsule.fill()
-            capsule.addClip()
-            NSColor.black.setFill()
-            NSRect(x: 0, y: 0, width: bounds.width * progress, height: barHeight).fill()
+            if let progress {
+                let track = NSRect(x: 0, y: 0, width: bounds.width, height: barHeight)
+                let capsule = NSBezierPath(roundedRect: track, xRadius: barHeight / 2, yRadius: barHeight / 2)
+                NSColor.black.withAlphaComponent(0.25).setFill()
+                capsule.fill()
+                capsule.addClip()
+                NSColor.black.setFill()
+                NSRect(x: 0, y: 0, width: bounds.width * progress, height: barHeight).fill()
+            } else {
+                // Its baseline is at the bottom, because it has no letters that go below.
+                overtime.draw(at: NSPoint(x: (bounds.width - overtimeWidth) / 2, y: smallFont.descender + 0.5))
+            }
+        }
+    }
+
+    private static func text(_ string: String, font: NSFont = font, alpha: CGFloat = 1) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        return NSAttributedString(string: string, attributes: [
+            .font: font,
+            .foregroundColor: NSColor.black.withAlphaComponent(alpha),
+            .paragraphStyle: paragraph,
+        ])
+    }
+
+    private static func image(size: NSSize, draw: @escaping (NSRect) -> Void) -> NSImage {
+        let image = NSImage(size: size, flipped: false) { bounds in
+            draw(bounds)
             return true
         }
         image.isTemplate = true

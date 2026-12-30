@@ -11,13 +11,17 @@ nonisolated struct Milestone: Equatable {
     static func all(minutes: Int) -> [Milestone] {
         let total = minutes * 60
         let tenth = max(1, Int((Double(minutes) / 10).rounded()))
+        // Halfway, on a whole minute so the time left it shows is exact.
+        let half = (minutes + 1) / 2
         let byImportance = [
-            Milestone(remaining: 0, text: "Done"),
-            Milestone(remaining: total / 2, text: "Halfway"),
+            Milestone(remaining: 0, text: "Time’s up"),
+            minutes == 1
+                ? Milestone(remaining: 30, text: "30 seconds left")
+                : Milestone(remaining: half * 60, text: left(half)),
             Milestone(remaining: tenth * 60, text: left(tenth)),
             Milestone(remaining: 15 * 60, text: left(15)),
         ]
-        let closest = min(max(60, total / 20), 5 * 60)
+        let closest = min(max(20, total / 20), 5 * 60)
         var kept: [Milestone] = []
         for milestone in byImportance where milestone.remaining < total {
             if kept.allSatisfy({ abs($0.remaining - milestone.remaining) >= closest }) {
@@ -33,6 +37,6 @@ nonisolated struct Milestone: Equatable {
     }
 
     private static func left(_ minutes: Int) -> String {
-        "\(minutes) \(minutes == 1 ? "minute" : "minutes") left"
+        DurationText.words(seconds: minutes * 60) + " left"
     }
 }
