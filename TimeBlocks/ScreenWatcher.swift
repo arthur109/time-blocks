@@ -49,6 +49,11 @@ final class ScreenWatcher {
     private var watchedID: UUID?
     private var unsure = 0
     private var strayedSince: Date?
+    /// The last windows that were the running task, and those since then that weren't.
+    private var onTask: [Look] = []
+    private var away: [Look] = []
+    private var putOff = 0.0
+    private var backSince: Date?
     /// Windows the person said are part of the running task, until it stops.
     private var confirmed: Set<String> = []
     /// No questions until then.
@@ -129,6 +134,7 @@ final class ScreenWatcher {
         if running?.id != watchedID {
             watchedID = running?.id
             confirmed = []
+            onTask = []
             // Whoever just stopped a task doesn't want to hear about one right away.
             quietUntil = running == nil ? now().addingTimeInterval(Self.interval) : .distantPast
             settle()
@@ -146,8 +152,8 @@ final class ScreenWatcher {
         if let running {
             if shown.contains(where: { $0.id == running.id }) || confirmed.contains(look.window) {
                 Self.log.info("Recognized the running task by a detail")
-                settle()
-                return Self.interval
+                note(look, in: &onTask, limit: 2)
+                return back(at: start)
             }
         }
         let votes = shown.isEmpty ? await votes(for: tasks, in: look) : nil
@@ -156,7 +162,7 @@ final class ScreenWatcher {
             return Self.interval
         }
         if let running {
-            return follow(running, look, at: start, votes: votes, isOther: !shown.isEmpty)
+            return await follow(running, look, at: start, votes: votes, isOther: !shown.isEmpty)
         }
         let best = shown.count == 1 ? shown[0] : tasks.first { votes[$0.id, default: 0] >= 2 }
         // Without a description there is only the title to go by, which is too little to interrupt for.
@@ -189,7 +195,7 @@ final class ScreenWatcher {
 
     private func follow(
         _ task: TaskItem, _ look: Look, at time: Date, votes: [UUID: Int], isOther: Bool
-    ) -> TimeInterval {
+    ) async -> TimeInterval {
         let finding: Finding = if votes[task.id, default: 0] > 0 {
             .onTask
         } else if isOther || look.isEntertainment || votes.values.contains(3) {
@@ -199,15 +205,25 @@ final class ScreenWatcher {
         }
         Self.log.info("The running task: \(String(describing: finding), privacy: .public)")
         if finding == .onTask {
-            settle()
-            return Self.interval
+            note(look, in: &onTask, limit: 2)
+            return back(at: time)
         }
+        note(look, in: &away, limit: 6)
+        backSince = nil
         let since = strayedSince ?? time
         strayedSince = since
         unsure += 1
-        let rest = (finding == .elsewhere ? SwitchTiming.clear : SwitchTiming.unsure) - time.timeIntervalSince(since)
+        let limit = finding == .elsewhere ? SwitchTiming.clear : SwitchTiming.unsure
+        let rest = limit * (1 + putOff) - time.timeIntervalSince(since)
         guard unsure >= 2, rest <= 0 else { return min(max(rest, Self.secondLook), Self.interval) }
         guard now() >= quietUntil else { return Self.interval }
+        // One piece of work can take many windows, so look at them together before interrupting.
+        // That puts the question off, but no more than twice.
+        if putOff < 2, await ScreenReader.isPart(of: task.title, seen: onTask, later: away) {
+            putOff += 1
+            return min(limit, Self.interval)
+        }
+        guard store.running?.id == task.id, canLook else { return Self.interval }
         settle()
         quietUntil = now().addingTimeInterval(Self.interval)
         ask(
@@ -225,8 +241,27 @@ final class ScreenWatcher {
         return Self.interval
     }
 
+    /// Only a stay of a minute ends a side trip. A glance at the task in between doesn't.
+    private func back(at time: Date) -> TimeInterval {
+        let since = backSince ?? time
+        backSince = since
+        let rest = Self.secondLook - time.timeIntervalSince(since)
+        guard strayedSince != nil, rest > 0 else {
+            settle()
+            return Self.interval
+        }
+        return rest
+    }
+
+    private func note(_ look: Look, in looks: inout [Look], limit: Int) {
+        looks = (looks.filter { $0.window != look.window } + [look]).suffix(limit)
+    }
+
     private func settle() {
         unsure = 0
+        away = []
+        putOff = 0
+        backSince = nil
         strayedSince = nil
         candidateID = nil
     }

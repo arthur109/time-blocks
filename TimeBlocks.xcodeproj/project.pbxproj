@@ -347,7 +347,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.6;
+				MARKETING_VERSION = 1.1.7;
 				PRODUCT_BUNDLE_IDENTIFIER = com.arthur109.timeblocks;
 				PRODUCT_MODULE_NAME = TimeBlocks;
 				PRODUCT_NAME = "Time Blocks";
@@ -370,7 +370,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.6;
+				MARKETING_VERSION = 1.1.7;
 				PRODUCT_BUNDLE_IDENTIFIER = com.arthur109.timeblocks;
 				PRODUCT_MODULE_NAME = TimeBlocks;
 				PRODUCT_NAME = "Time Blocks";

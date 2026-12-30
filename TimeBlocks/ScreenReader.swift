@@ -106,6 +106,32 @@ nonisolated enum ScreenReader {
         return votes
     }
 
+    /// Whether what came later is still part of the work on the task. Asked twice, with the answers in either order.
+    static func isPart(of task: String, seen: [Look], later: [Look]) async -> Bool {
+        let part = "part of that work", other = "something else"
+        let list = { (looks: [Look]) in
+            looks.map { "- \($0.app), \"\($0.title)\": \($0.activity ?? "not known")" }.joined(separator: "\n")
+        }
+        let prompt = """
+            Task: \(task)
+            Screens of that work:
+            \(seen.isEmpty ? "- not known" : list(seen))
+            Later screens:
+            \(list(later))
+            The later screens are:
+            """
+        for order in [[part, other], [other, part]] {
+            guard await choose(
+                from: order, as: "What the later screens are",
+                instructions: """
+                    A person works on one task and uses several apps for it. You see screens from that work, and then the screens that came later. Decide whether the later screens are part of that work, such as looking up a place, a price or a file it needs, or something else they turned to. Turning to something else is common.
+                    """,
+                prompt: prompt
+            ) == part else { return false }
+        }
+        return true
+    }
+
     /// The one of these details that will tell the task apart next time.
     static func keyDetail(of details: [String], task: String, in look: Look) async -> String? {
         if details.count < 2 { return details.first }
