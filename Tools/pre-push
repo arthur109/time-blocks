@@ -1,0 +1,18 @@
+#!/bin/zsh
+# Publishes a version when a commit is pushed to the release branch from this Mac. Git runs it
+# before the push, so if anything fails the push is refused too. Turn it on once per clone:
+#   cp Tools/pre-push .git/hooks/
+# git push --dry-run goes through everything but publishing.
+set -euo pipefail
+setopt extended_glob
+
+[[ "$(ps -o args= -p $PPID)" =~ ' (--dry|-[a-zA-Z]*n)' ]] && export DRY_RUN=1
+
+while read -r _ commit branch _; do
+  [[ "$branch" == refs/heads/release && "$commit" != 0## ]] || continue
+  folder=$(mktemp -d)
+  trap 'rm -rf "$folder"' EXIT
+  trap 'exit 1' INT TERM HUP
+  git archive "$commit" | tar -x -C "$folder"
+  PUSH_PID=$PPID "$folder/publish.sh" "$commit" "$2" </dev/null
+done

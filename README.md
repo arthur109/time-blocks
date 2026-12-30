@@ -6,4 +6,10 @@ A small time tracker that lives in the Mac menu bar. Add a task, say how long it
 
 ## Building
 
-Run `xcodegen`, then open `TimeBlocks.xcodeproj`. `./release.sh 1.2` builds, signs and publishes a version, which installed copies pick up by themselves.
+Run `xcodegen`, then open `TimeBlocks.xcodeproj`.
+
+## Publishing
+
+`git push origin main:release` builds, signs, notarizes and publishes the commit, all on the Mac it is pushed from. Installed copies pick it up by themselves. If anything fails, the push is refused and nothing is published. The version is the one in `project.yml`, or the next number if that one is already out.
+
+Add `--dry-run` to go through everything but publishing. `cp Tools/pre-push .git/hooks/` turns this on in a new clone. `./release.sh 1.2` still publishes a version by hand.

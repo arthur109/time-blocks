@@ -10,6 +10,7 @@ app="build/Build/Products/Release/Time Blocks.app"
 out="build/release"
 
 sed -i '' "s/MARKETING_VERSION: .*/MARKETING_VERSION: \"$version\"/" project.yml
+mkdir -p build
 xcodegen generate --quiet
 xcodebuild -project TimeBlocks.xcodeproj -scheme TimeBlocks -configuration Release \
   -destination 'generic/platform=macOS' -derivedDataPath build DEPLOYMENT_POSTPROCESSING=YES build > build/release.log 2>&1 \
