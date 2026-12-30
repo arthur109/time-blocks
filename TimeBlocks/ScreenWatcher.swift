@@ -31,11 +31,14 @@ final class ScreenWatcher {
     /// Without input for this long, the person may not be at the Mac.
     private static let presence: TimeInterval = 2 * 60
     private static let ignoredFor: TimeInterval = 15 * 60
+    /// How long a task runs before the first question about seeing the screen.
+    private static let usefulAfter: TimeInterval = 5 * 60
 
     private let store: TaskStore
     private let ask: Ask
     private let look: () async -> Look?
     private let isPresent: () -> Bool
+    private let isAtMac: () -> Bool
     private let now: () -> Date
     private var watching: Task<Void, Never>?
     private var waiting: Task<Void, Never>?
@@ -59,6 +62,7 @@ final class ScreenWatcher {
     /// No questions until then.
     private var quietUntil = Date.distantPast
 
+    private var offeringSince: (id: UUID, date: Date)?
     private var candidateID: UUID?
     private var candidateSince = Date.distantPast
     /// Offers that were turned down, and until when they aren't made again.
@@ -68,13 +72,15 @@ final class ScreenWatcher {
         store: TaskStore, ask: @escaping Ask,
         look: @escaping () async -> Look? = ScreenReader.look,
         isPresent: (() -> Bool)? = nil,
-        now: @escaping () -> Date = { Date() }
+        now: @escaping () -> Date = { Date() },
+        isAtMac: (() -> Bool)? = nil
     ) {
         self.store = store
         self.ask = ask
         self.look = look
         self.isPresent = isPresent ?? Self.systemIsPresent
         self.now = now
+        self.isAtMac = isAtMac ?? Self.systemIsAtMac
     }
 
     /// Someone is using the Mac, and not this app.
@@ -83,11 +89,19 @@ final class ScreenWatcher {
             && TaskStore.systemSecondsSinceInput() < presence
     }
 
+    /// Likely to see a question that only stays for a few seconds.
+    static func systemIsAtMac() -> Bool {
+        !MenuBarItem.isPanelOpen && TaskStore.systemIsScreenInUse() && TaskStore.systemSecondsSinceInput() < 10
+    }
+
     func start() {
         watching = Task { [weak self] in
             // The model may still be loading or downloading.
             while !ScreenReader.isAvailable { try? await Task.sleep(for: .seconds(30), tolerance: .seconds(5)) }
-            if !ScreenAccess.wasAskedFor { ScreenAccess.ask() }
+            while ScreenAccess.isOpenQuestion {
+                self?.offerWhenUseful()
+                try? await Task.sleep(for: .seconds(10), tolerance: .seconds(2))
+            }
             self?.followSwitches()
             var wait = Self.interval
             while !Task.isCancelled {
@@ -96,6 +110,20 @@ final class ScreenWatcher {
                 wait = await self.check()
             }
         }
+    }
+
+    /// Once someone has worked on a task for a while, it makes sense to them why the app wants
+    /// to see the screen.
+    func offerWhenUseful() {
+        guard let running = store.running, !store.isAway else { return offeringSince = nil }
+        if offeringSince?.id != running.id { offeringSince = (running.id, now()) }
+        guard let since = offeringSince?.date, now().timeIntervalSince(since) >= Self.usefulAfter,
+              ScreenAccess.canOffer, isAtMac() else { return }
+        ScreenAccess.offered()
+        ask(
+            Bubble.screenOffer, Bubble.screenOfferCaption,
+            ScreenAccess.ask, ScreenAccess.refuse, {}
+        )
     }
 
     private func wait(_ seconds: TimeInterval) async {

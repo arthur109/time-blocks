@@ -42,6 +42,9 @@ final class DevMode {
         add("Continue") { offerToContinue() }
         add("Continue in overtime") { offerToContinue(isOvertime: true) }
         add("Still working") { bubble.ask(Bubble.stillWorking, about: title, yes: {}, no: {}, onIgnore: {}) }
+        add("Screen recording") {
+            bubble.ask(Bubble.screenOffer, about: Bubble.screenOfferCaption, yes: {}, no: {}, onIgnore: {})
+        }
         add("Working on this") { bubble.ask(Bubble.workingOnThis, about: title, yes: {}, no: {}, onIgnore: {}) }
     }
 

@@ -11,13 +11,26 @@ final class PanelRequest {
     }
 }
 
+/// The panel with the person's own tasks, or while they look at the onboarding again, others.
+struct OnboardedPanel: View {
+    let store: TaskStore
+    @Environment(Onboarding.self) private var onboarding
+
+    var body: some View {
+        PanelView()
+            .environment(onboarding.trial ?? store)
+            .id(onboarding.trial == nil)
+    }
+}
+
 /// The panel under the menu bar item. It slides between the task list and what opens over
 /// it: the form for adding or editing a task, and the history with each task's details.
 struct PanelView: View {
-    private enum Screen { case list, form, history, details }
+    private enum Screen { case list, form, history, details, why }
 
     @Environment(TaskStore.self) private var store
     @Environment(PanelRequest.self) private var request
+    @Environment(Onboarding.self) private var onboarding
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pointer = Pointer()
     @State private var requested = Screen.list
@@ -37,20 +50,22 @@ struct PanelView: View {
 
     /// With nothing to show, the panel goes straight to the form. History closes once
     /// everything in it has been brought back.
-    private var hasList: Bool { !store.isEmpty || store.isDoneForToday }
+    private var hasList: Bool { onboarding.hint != nil || !store.isEmpty || store.isDoneForToday }
     private var screen: Screen {
-        switch requested {
+        if onboarding.step == .why { return .why }
+        return switch requested {
         case .form: .form
         case .details where viewing != nil: .details
         case .history where !store.history.isEmpty: .history
-        case .list, .history, .details: hasList ? .list : .form
+        case .list, .history, .details, .why: hasList ? .list : .form
         }
     }
 
     private var size: CGSize {
         var size = switch screen {
-        case .list: TaskList.size(in: store, isDragging: isDragging)
+        case .list: TaskList.size(in: store, isDragging: isDragging, hint: onboarding.hint)
         case .form: TaskForm.size
+        case .why: WhyView.size
         case .history: HistoryView.size(of: store.history, showsGraph: showsGraph)
         case .details: CGSize(width: viewing.map(TaskDetails.width) ?? 0, height: detailsHeight)
         }
@@ -66,6 +81,8 @@ struct PanelView: View {
                 TaskList(
                     isDragging: $isDragging,
                     width: size.width,
+                    hint: onboarding.hint,
+                    showsPlay: onboarding.step == .start,
                     add: { openForm(nil) },
                     edit: { openForm($0) },
                     showHistory: showHistory
@@ -85,6 +102,11 @@ struct PanelView: View {
                 .frame(width: size.width, height: size.height)
                 .id(formID)
                 .transition(slide(from: .trailing))
+            case .why:
+                WhyView { withAnimation(.quick) { onboarding.understood() } }
+                    .padding([.horizontal, .bottom], Self.inset)
+                    .frame(width: size.width, height: size.height)
+                    .transition(.opacity)
             case .history:
                 HistoryView(
                     width: size.width,
@@ -116,6 +138,8 @@ struct PanelView: View {
         .background { PointerReader(pointer: pointer) }
         .environment(pointer)
         .onAppear { store.refresh() }
+        .onChange(of: store.today.count + store.tomorrow.count, initial: true) { _, tasks in onboarding.has(tasks: tasks) }
+        .onChange(of: store.active?.id, initial: true) { if store.active != nil { onboarding.started() } }
         .onChange(of: request.wantsForm, initial: true) {
             guard request.wantsForm else { return }
             request.wantsForm = false

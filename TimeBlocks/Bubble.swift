@@ -3,6 +3,7 @@ import SwiftUI
 struct BubbleMessage {
     var caption: String?
     let text: String
+    var detail: String?
     /// A task's time, over its progress or, without that, over "overtime".
     var time: String?
     var progress: Double?
@@ -11,8 +12,11 @@ struct BubbleMessage {
     /// Has two answers to press instead.
     var answers: Answers?
 
+    /// Points at the menu bar item, and stays until it is pressed.
+    var isExplanation = false
+
     struct Answers {
-        var no = "No"
+        var no: String? = "No"
         var yes = "Yes"
         var yesSymbol: String?
         /// Under the text rather than beside it.
@@ -64,6 +68,15 @@ final class Bubble {
         show({ BubbleMessage(text: "What’s the plan for today?", answers: answers) }, onAnswer: { if $0 { add() } }, onIgnore: nil)
     }
 
+    /// Nothing else is shown until the person closes it.
+    func explain(_ text: String, detail: String, then: @escaping () -> Void) {
+        let answers = BubbleMessage.Answers(no: nil, yes: "OK")
+        show({ BubbleMessage(text: text, detail: detail, answers: answers, isExplanation: true) }, onAnswer: { _ in then() }, onIgnore: nil)
+        isExplaining = true
+    }
+
+    private var isExplaining = false
+
     /// Showing something, or waiting to.
     private(set) var isBusy = false
     /// How many there have been, to tell whether another one took over.
@@ -71,6 +84,7 @@ final class Bubble {
 
     /// The message is made when it appears, so times in it are right.
     private func show(_ message: @escaping () -> BubbleMessage, onAnswer: ((Bool) -> Void)?, onIgnore: (() -> Void)?) {
+        guard !isExplaining else { return onIgnore?() ?? () }
         showing?.cancel()
         panel?.orderOut(nil)
         isBusy = true
@@ -86,7 +100,8 @@ final class Bubble {
             }
             guard onAnswer != nil || reached.timeIntervalSinceNow > -30 else { return }
             let state = BubbleState()
-            guard let panel = present(message(), state, onAnswer: onAnswer) else { return }
+            let message = message()
+            guard let panel = present(message, state, onAnswer: onAnswer) else { return }
             // From the next moment on, so it is seen coming in.
             try? await Task.sleep(for: .milliseconds(50))
             guard !Task.isCancelled else { return }
@@ -94,7 +109,7 @@ final class Bubble {
             if onAnswer == nil {
                 try? await Task.sleep(for: .seconds(Self.stay))
             } else {
-                await waitForAnswer(panel, state)
+                await waitForAnswer(panel, state, until: message.isExplanation ? .distantFuture : Date() + Self.stay)
             }
             guard !Task.isCancelled else { return }
             onIgnore?()
@@ -103,6 +118,7 @@ final class Bubble {
     }
 
     func hide() {
+        guard !isExplaining else { return }
         showing?.cancel()
         isBusy = false
         guard let panel, let state else { return }
@@ -118,8 +134,8 @@ final class Bubble {
 
     /// Only the capsule takes clicks, not the empty space around it. Moving over it keeps
     /// it there, but a pointer that happens to be left in that spot does not.
-    private func waitForAnswer(_ panel: NSPanel, _ state: BubbleState) async {
-        var end = Date().addingTimeInterval(Self.stay)
+    private func waitForAnswer(_ panel: NSPanel, _ state: BubbleState, until end: Date) async {
+        var end = end
         var pointer = NSEvent.mouseLocation
         while Date() < end, !Task.isCancelled {
             let room = BubbleView.room
@@ -142,11 +158,13 @@ final class Bubble {
     private func present(_ message: BubbleMessage, _ state: BubbleState, onAnswer: ((Bool) -> Void)?) -> NSPanel? {
         guard let window = MenuBarItem.window, let screen = window.screen else { return nil }
         let content = Content(rootView: BubbleView(message: message, state: state) { [weak self] answer in
+            self?.isExplaining = false
             self?.hide()
             onAnswer?(answer)
         })
         let size = content.fittingSize
         let x = min(max(window.frame.midX - size.width / 2, screen.frame.minX), screen.frame.maxX - size.width)
+        state.arrow = message.isExplanation ? window.frame.midX - x - size.width / 2 : nil
         let panel = Panel(
             contentRect: NSRect(x: x, y: window.frame.minY - size.height, width: size.width, height: size.height),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
@@ -170,6 +188,8 @@ final class Bubble {
 @Observable
 final class BubbleState {
     var isShown = false
+    /// Where an arrow points at the menu bar item, from the middle.
+    var arrow: CGFloat?
     /// Where the pointer is on the capsule.
     var pointer: CGPoint?
 }
@@ -206,6 +226,7 @@ struct BubbleView: View {
 
     private var label: some View {
         let isBelow = message.answers?.isBelow == true
+        let hasSmallLine = message.caption != nil || message.detail != nil
         let layout = isBelow ? AnyLayout(VStackLayout(spacing: 14)) : AnyLayout(HStackLayout(spacing: 20))
         return layout {
             VStack(alignment: .leading, spacing: 1) {
@@ -221,6 +242,11 @@ struct BubbleView: View {
                     .monospacedDigit()
                     .lineLimit(1)
                     .frame(maxWidth: 360, alignment: .leading)
+                if let detail = message.detail {
+                    Text(detail)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
             }
             if let time = message.time {
                 VStack(spacing: 4) {
@@ -245,7 +271,9 @@ struct BubbleView: View {
             }
             if let answers = message.answers {
                 HStack(spacing: 8) {
-                    AnswerButton(title: answers.no, pointer: state.pointer) { answer(false) }
+                    if let no = answers.no {
+                        AnswerButton(title: no, pointer: state.pointer) { answer(false) }
+                    }
                     AnswerButton(title: answers.yes, symbol: answers.yesSymbol, pointer: state.pointer) { answer(true) }
                 }
             }
@@ -253,9 +281,11 @@ struct BubbleView: View {
         .fixedSize()
         .padding(.leading, isBelow ? Self.belowInset : 28)
         .padding(.trailing, isBelow ? Self.belowInset : message.answers != nil ? 16 : 28)
-        .padding(.top, message.caption != nil ? 11 : 15)
-        .padding(.bottom, isBelow ? Self.belowInset : message.caption != nil ? 11 : 15)
-        .glassEffect(.regular, in: PanelGlass(cornerRadius: isBelow ? AnswerButton.height / 2 + Self.belowInset : nil))
+        .padding(.top, hasSmallLine ? 11 : 15)
+        .padding(.bottom, isBelow ? Self.belowInset : hasSmallLine ? 11 : 15)
+        .glassEffect(.regular, in: PanelGlass(
+            cornerRadius: isBelow ? AnswerButton.height / 2 + Self.belowInset : nil, arrow: state.arrow
+        ))
     }
 
     /// The same around the buttons on three sides, so their round ends follow the corners.
@@ -296,13 +326,35 @@ private struct AnswerButton: View {
 private nonisolated struct PanelGlass: Shape {
     /// Nil for a capsule.
     let cornerRadius: CGFloat?
+    /// Where an arrow points up, from the middle.
+    var arrow: CGFloat?
 
     func path(in rect: CGRect) -> Path {
         var path = cornerRadius.map { RoundedRectangle(cornerRadius: $0).path(in: rect) } ?? Capsule().path(in: rect)
+        if let arrow { path = path.union(Self.arrow(at: CGPoint(x: rect.midX + arrow, y: rect.minY))) }
         let point = CGPoint(x: rect.midX, y: rect.minY + 240)
         path.move(to: point)
         path.addLine(to: point)
         path.closeSubpath()
         return path
+    }
+
+    /// Flows out of the edge and has a round tip, as on a popover.
+    private static func arrow(at base: CGPoint) -> Path {
+        let half: CGFloat = 13, height: CGFloat = 8
+        return Path { path in
+            path.move(to: CGPoint(x: base.x - half, y: base.y + 1))
+            path.addLine(to: CGPoint(x: base.x - half, y: base.y))
+            path.addCurve(
+                to: CGPoint(x: base.x, y: base.y - height),
+                control1: CGPoint(x: base.x - half * 0.45, y: base.y), control2: CGPoint(x: base.x - half * 0.35, y: base.y - height)
+            )
+            path.addCurve(
+                to: CGPoint(x: base.x + half, y: base.y),
+                control1: CGPoint(x: base.x + half * 0.35, y: base.y - height), control2: CGPoint(x: base.x + half * 0.45, y: base.y)
+            )
+            path.addLine(to: CGPoint(x: base.x + half, y: base.y + 1))
+            path.closeSubpath()
+        }
     }
 }

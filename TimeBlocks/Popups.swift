@@ -4,6 +4,8 @@ import Foundation
 extension Bubble {
     static let stillWorking = "Still working on this?"
     static let workingOnThis = "Working on this?"
+    static let screenOffer = "Tell you when you’re off task?"
+    static let screenOfferCaption = "Looks at your screen, only on this Mac"
 
     func tell(_ milestone: Milestone, about title: String?) {
         show(BubbleMessage(caption: title, text: milestone.text))

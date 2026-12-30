@@ -81,16 +81,20 @@ final class TaskStore {
     /// Asks the person who is back what to do about the stopped task. Nil when that no
     /// longer makes sense.
     @ObservationIgnored var onOffer: ((Offer?) -> Void)?
+    @ObservationIgnored private let isTemporary: Bool
     @ObservationIgnored private let secondsSinceInput: () -> TimeInterval
     @ObservationIgnored private let isScreenInUse: () -> Bool
 
+    /// A temporary one starts empty and never saves anything.
     init(
+        isTemporary: Bool = false,
         secondsSinceInput: @escaping () -> TimeInterval = TaskStore.systemSecondsSinceInput,
         isScreenInUse: @escaping () -> Bool = TaskStore.systemIsScreenInUse
     ) {
         self.secondsSinceInput = secondsSinceInput
         self.isScreenInUse = isScreenInUse
-        if let data = UserDefaults.standard.data(forKey: Self.key),
+        self.isTemporary = isTemporary
+        if !isTemporary, let data = UserDefaults.standard.data(forKey: Self.key),
            let saved = try? JSONDecoder().decode(State.self, from: data) {
             state = saved
         }
@@ -526,7 +530,7 @@ final class TaskStore {
     }
 
     private func save() {
-        guard let data = try? JSONEncoder().encode(state) else { return }
+        guard !isTemporary, let data = try? JSONEncoder().encode(state) else { return }
         UserDefaults.standard.set(data, forKey: Self.key)
     }
 }

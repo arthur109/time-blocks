@@ -33,7 +33,7 @@ struct SettingsView: View {
             }
             .onChange(of: isCollecting) { if isCollecting { ScreenAccess.ask() } }
             if !isScreenAllowed, isCollecting || missing == nil {
-                Button("Allow screen recording") { ScreenAccess.openSettings() }
+                Button("Allow screen recording") { ScreenAccess.allow() }
             }
 
             Toggle("Dev mode", isOn: $isDevMode)

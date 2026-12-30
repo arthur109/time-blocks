@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		000F28AC727C318A7C389AD4 /* DayPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89A4358FF50A51B58B9F7F3F /* DayPlan.swift */; };
+		036750401FD37D6150BED57A /* Onboarding.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32CD22C7BD1BFBB3BD184B56 /* Onboarding.swift */; };
 		080C9798399FDC03BC54BD55 /* DurationText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 218D5C93F7B5D23D666F0070 /* DurationText.swift */; };
 		1272D566DC1F2C6F09EFF7AA /* KeyDetail.swift in Sources */ = {isa = PBXBuildFile; fileRef = D72FD7BAEA242D1936148361 /* KeyDetail.swift */; };
 		139489206AA1EF32706275AF /* Milestone.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7327ABED776CAC468AB8FFBE /* Milestone.swift */; };
@@ -51,6 +52,7 @@
 		218D5C93F7B5D23D666F0070 /* DurationText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DurationText.swift; sourceTree = "<group>"; };
 		2D3B2082A7E698755502B2E8 /* ScreenAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenAccess.swift; sourceTree = "<group>"; };
 		2E9251BD15CE7CD3F187140E /* TimeBlocks.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TimeBlocks.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		32CD22C7BD1BFBB3BD184B56 /* Onboarding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Onboarding.swift; sourceTree = "<group>"; };
 		352FD1CF981A1FB3F28D7041 /* TaskDetails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskDetails.swift; sourceTree = "<group>"; };
 		3E579F539FADAB377E9FDCB4 /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
 		4E61BD3F28D6ECDDBD03179D /* MenuBarItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarItem.swift; sourceTree = "<group>"; };
@@ -112,6 +114,7 @@
 				C1851831663C68B900B3C431 /* MenuBarLabel.swift */,
 				7327ABED776CAC468AB8FFBE /* Milestone.swift */,
 				06E03A7FE769F084A2DEF9F3 /* MoreMenu.swift */,
+				32CD22C7BD1BFBB3BD184B56 /* Onboarding.swift */,
 				17B24ED729598B6AD117F90F /* PanelView.swift */,
 				F2E52FFAA08783BAEF6822A5 /* Pointer.swift */,
 				92001EBDCB6467DF473E649C /* Popups.swift */,
@@ -206,6 +209,7 @@
 				739B6B067ADED1E287F3AED4 /* MenuBarLabel.swift in Sources */,
 				139489206AA1EF32706275AF /* Milestone.swift in Sources */,
 				F9DBD6088DEF2FCA209813A0 /* MoreMenu.swift in Sources */,
+				036750401FD37D6150BED57A /* Onboarding.swift in Sources */,
 				40D8E0204DC4D14E7EA315CD /* PanelView.swift in Sources */,
 				55206E4E5A1556B3921CF353 /* Pointer.swift in Sources */,
 				9204D3B93A79E7117135FF31 /* Popups.swift in Sources */,

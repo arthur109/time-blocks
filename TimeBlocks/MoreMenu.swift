@@ -5,6 +5,7 @@ struct MoreMenu: View {
     @Environment(TaskStore.self) private var store
     @Environment(\.openSettings) private var openSettings
     @Environment(DevMode.self) private var devMode
+    @Environment(Onboarding.self) private var onboarding
     @AppStorage(DevMode.key) private var isDevMode = false
     let showHistory: () -> Void
 
@@ -20,6 +21,11 @@ struct MoreMenu: View {
             }
             if isDevMode {
                 Menu("Dev mode", systemImage: "hammer") {
+                    if onboarding.trial == nil {
+                        Button("Start onboarding", action: onboarding.startTrial)
+                    } else {
+                        Button("Stop onboarding", action: onboarding.stopTrial)
+                    }
                     ForEach(devMode.triggers) { trigger in
                         Button(trigger.name, action: trigger.run)
                     }

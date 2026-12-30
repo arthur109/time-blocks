@@ -6,14 +6,16 @@ struct TimeBlocksApp: App {
     @State private var updater: Updater
     @State private var request: PanelRequest
     @State private var devMode: DevMode
+    @State private var onboarding: Onboarding
     private let hoverOpener = HoverOpener()
     private let dayPlan: DayPlan
     /// A ScreenWatcher, which needs macOS 27.
     private let watcher: AnyObject?
 
     init() {
-        let store = TaskStore()
         let bubble = Bubble()
+        let onboarding = Onboarding(bubble: bubble)
+        let store = TaskStore()
         store.onMilestone = { bubble.tell($0, about: store.active?.title) }
         store.onOffer = { offer in
             switch offer {
@@ -52,6 +54,7 @@ struct TimeBlocksApp: App {
         }
         dayPlan.start()
         _devMode = State(initialValue: DevMode(store: store, bubble: bubble, request: request))
+        _onboarding = State(initialValue: onboarding)
         _request = State(initialValue: request)
         _store = State(initialValue: store)
         _updater = State(initialValue: Updater { store.prepareForRestart() })
@@ -59,12 +62,12 @@ struct TimeBlocksApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            PanelView()
-                .environment(store)
+            OnboardedPanel(store: store)
                 .environment(request)
                 .environment(devMode)
+                .environment(onboarding)
         } label: {
-            MenuBarLabel(store: store)
+            MenuBarLabel(store: store, onboarding: onboarding)
         }
         .menuBarExtraStyle(.window)
 

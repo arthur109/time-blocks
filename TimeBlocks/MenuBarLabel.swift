@@ -3,8 +3,10 @@ import SwiftUI
 /// The active task with its progress, or the next one when there is none.
 struct MenuBarLabel: View {
     let store: TaskStore
+    let onboarding: Onboarding
 
     var body: some View {
+        let store = onboarding.trial ?? store
         if let task = store.active {
             let progress = store.progress(of: task)
             let paused = !store.isRunning(task)
