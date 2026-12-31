@@ -227,7 +227,7 @@ struct BubbleView: View {
     private var label: some View {
         let isBelow = message.answers?.isBelow == true
         let hasSmallLine = message.caption != nil || message.detail != nil
-        let layout = isBelow ? AnyLayout(VStackLayout(spacing: 14)) : AnyLayout(HStackLayout(spacing: 20))
+        let layout = isBelow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14)) : AnyLayout(HStackLayout(spacing: 20))
         return layout {
             VStack(alignment: .leading, spacing: 1) {
                 if let caption = message.caption {
@@ -248,6 +248,8 @@ struct BubbleView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            // In line with the text inside the buttons, and clear of the round corners.
+            .padding(.leading, isBelow ? AnswerButton.padding : 0)
             if let time = message.time {
                 VStack(spacing: 4) {
                     Text(time)
@@ -271,17 +273,21 @@ struct BubbleView: View {
             }
             if let answers = message.answers {
                 HStack(spacing: 8) {
-                    if let no = answers.no {
+                    // Beside the text, Yes is at the end, as in any dialog. Below it, reading starts at the left.
+                    if let no = answers.no, !isBelow {
                         AnswerButton(title: no, pointer: state.pointer) { answer(false) }
                     }
                     AnswerButton(title: answers.yes, symbol: answers.yesSymbol, pointer: state.pointer) { answer(true) }
+                    if let no = answers.no, isBelow {
+                        AnswerButton(title: no, pointer: state.pointer) { answer(false) }
+                    }
                 }
             }
         }
         .fixedSize()
         .padding(.leading, isBelow ? Self.belowInset : 28)
         .padding(.trailing, isBelow ? Self.belowInset : message.answers != nil ? 16 : 28)
-        .padding(.top, hasSmallLine ? 11 : 15)
+        .padding(.top, isBelow ? 18 : hasSmallLine ? 11 : 15)
         .padding(.bottom, isBelow ? Self.belowInset : hasSmallLine ? 11 : 15)
         .glassEffect(.regular, in: PanelGlass(
             cornerRadius: isBelow ? AnswerButton.height / 2 + Self.belowInset : nil, arrow: state.arrow
@@ -294,6 +300,7 @@ struct BubbleView: View {
 
 private struct AnswerButton: View {
     static let height: CGFloat = 34
+    static let padding: CGFloat = 16
 
     let title: String
     var symbol: String?
@@ -308,7 +315,7 @@ private struct AnswerButton: View {
                 Text(title)
             }
             .font(.system(size: 15, weight: .semibold))
-            .padding(.horizontal, 16)
+            .padding(.horizontal, Self.padding)
             .frame(minWidth: 56, minHeight: Self.height, maxHeight: Self.height)
             .background(isHovered ? .tertiary : .quaternary, in: .capsule)
             .contentShape(.capsule)

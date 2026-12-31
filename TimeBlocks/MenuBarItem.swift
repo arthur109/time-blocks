@@ -4,17 +4,20 @@ import AppKit
 enum MenuBarItem {
     /// There can be spare windows for the item that aren't on any screen.
     static var window: NSWindow? {
-        NSApp.windows.first { window in
+        windows.first { window in
             window.className.contains("StatusBar")
                 && NSScreen.screens.contains { $0.frame.contains(window.frame.insetBy(dx: 1, dy: 1)) }
         }
     }
 
+    /// None while the app is still starting. NSApp doesn't exist until then.
+    private static var windows: [NSWindow] { (NSApp as NSApplication?)?.windows ?? [] }
+
     static var isPanelOpen: Bool { !panels.isEmpty }
 
     /// The panel, and any menu opened from it.
     static var panels: [NSWindow] {
-        NSApp.windows.filter { $0.isVisible && $0.level == .popUpMenu }
+        windows.filter { $0.isVisible && $0.level == .popUpMenu }
     }
 
     static func open() {

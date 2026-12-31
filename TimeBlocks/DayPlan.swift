@@ -22,10 +22,11 @@ final class DayPlan {
     }
 
     func start() {
-        check()
         let timer = Timer(timeInterval: 20, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.check() }
         }
+        // Not right now: while the app is still starting, it has no windows to ask about.
+        timer.fireDate = Date().addingTimeInterval(3)
         timer.tolerance = 5
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
