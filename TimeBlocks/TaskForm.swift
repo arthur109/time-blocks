@@ -4,6 +4,11 @@ import SwiftUI
 struct TaskForm: View {
     private enum Field { case title, time }
 
+    struct Remove {
+        let archive: () -> Void
+        let delete: () -> Void
+    }
+
     /// The same for every task, whatever was open before.
     static let size = CGSize(width: 300, height: 104)
 
@@ -14,6 +19,8 @@ struct TaskForm: View {
     let back: (() -> Void)?
     let showHistory: () -> Void
     let save: (String, Int) -> Void
+    /// Only for a task that already exists.
+    var remove: Remove?
     @State private var title: String
     @State private var time: String
     @State private var isSaved = false
@@ -23,8 +30,10 @@ struct TaskForm: View {
         task: TaskItem?,
         back: (() -> Void)?,
         showHistory: @escaping () -> Void,
+        remove: Remove? = nil,
         save: @escaping (String, Int) -> Void
     ) {
+        self.remove = remove
         self.back = back
         self.showHistory = showHistory
         self.save = save
@@ -41,13 +50,22 @@ struct TaskForm: View {
                         .padding(.leading, 10)
                 }
                 Spacer()
+                if let remove {
+                    HStack(spacing: 4) {
+                        IconButton(title: "Archive", symbol: "archivebox", size: 13, edge: .trailing) { leave(by: remove.archive) }
+                            .help("Archive")
+                        IconButton(title: "Delete", symbol: "trash", size: 13, edge: .trailing) { leave(by: remove.delete) }
+                            .help("Delete")
+                    }
+                    .padding(.trailing, 6)
+                }
                 // The system's own confirm button: a check mark on tinted glass.
                 Button(role: .confirm, action: submit)
                     .labelStyle(.iconOnly)
                     .buttonStyle(.glassProminent)
                     .buttonBorderShape(.circle)
                     .controlSize(.extraLarge)
-                    .tint(.blue)
+                    .tint(.action)
                     .disabled(trimmedTitle.isEmpty)
                     .padding(.trailing, 3)
             }
@@ -76,7 +94,7 @@ struct TaskForm: View {
         }
         .overlay(alignment: .bottomTrailing) {
             if back == nil {
-                MoreMenu(showHistory: showHistory).equatable().padding(.trailing, 10)
+                MoreMenu(hasTasks: false, showHistory: showHistory).equatable().padding(.trailing, 10)
             }
         }
         .onChange(of: focus) { old, _ in
@@ -97,6 +115,12 @@ struct TaskForm: View {
     }
 
     private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func leave(by remove: () -> Void) {
+        guard !isSaved else { return }
+        isSaved = true
+        remove()
+    }
 
     /// Saves, or goes to whatever is still missing.
     private func submit() {

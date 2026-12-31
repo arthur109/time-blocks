@@ -197,8 +197,24 @@ final class TaskStore {
     /// Stopped by the app, and the person hasn't said yet what to do about it.
     var isAway: Bool { state.stoppedByItselfAt != nil }
 
+    /// The started task to go on with while nothing is running: the one in the menu bar, or
+    /// else the first in the list.
+    var paused: TaskItem? {
+        guard state.startedAt == nil, !isAway else { return nil }
+        return ([active].compactMap(\.self) + today).first { $0.tracked > 0 }
+    }
+
     /// Shown in the menu bar while there is no active task.
     var next: TaskItem? { today.first }
+
+    /// The first task with less than a tenth of its time left, the one in the menu bar before
+    /// others. Nil once the person has ever completed one, as they know how to then.
+    var almostDone: TaskItem? {
+        guard !state.tasks.contains(where: { task in
+            task.completedAt != nil || task.events?.contains { $0.kind == .completed } == true
+        }) else { return nil }
+        return ([active].compactMap(\.self) + today).first { Double(remaining(of: $0)) < $0.duration / 10 }
+    }
 
     func hasAdded(since date: Date) -> Bool {
         state.tasks.contains { $0.events?.contains { $0.kind == .created && $0.date >= date } == true }
@@ -219,12 +235,15 @@ final class TaskStore {
         Int((task.duration - elapsed(task)).rounded(.up))
     }
 
-    /// The time left once started, or all the time spent once that has run out.
+    /// The time left, or all the time spent once that has run out. Seconds only show while it
+    /// is running, or under five minutes when that is all it was planned for.
     func timeText(of task: TaskItem) -> String {
         let left = remaining(of: task)
-        if left < 0 { return DurationText.clock(seconds: task.minutes * 60 - left) }
-        return active?.id == task.id || left < task.minutes * 60
-            ? DurationText.clock(seconds: left) : DurationText.string(minutes: task.minutes)
+        let planned = task.minutes * 60
+        let seconds = left < 0 ? planned - left : left
+        if isRunning(task) || (task.minutes < 5 && left != planned && seconds < 300) { return DurationText.clock(seconds: seconds) }
+        // Minutes left are rounded up, so "0m" means none, and minutes spent down.
+        return DurationText.string(minutes: left < 0 ? seconds / 60 : (seconds + 59) / 60)
     }
 
     private func elapsed(_ task: TaskItem) -> TimeInterval {
@@ -378,6 +397,16 @@ final class TaskStore {
         state = next
     }
 
+    /// The answer to whether the person is still working on it, unless that changed since.
+    func stop(_ task: TaskItem, at date: Date) {
+        if running?.id == task.id { stop(at: date) }
+    }
+
+    /// The answer to whether they are working on it, unless that changed since.
+    func startIfNothingRuns(_ task: TaskItem) {
+        if running == nil, today.contains(where: { $0.id == task.id }) { start(task) }
+    }
+
     /// Stops the running task at an earlier moment, so what came after isn't counted.
     func stop(at date: Date) {
         guard let startedAt = state.startedAt else { return }
@@ -500,6 +529,18 @@ final class TaskStore {
     /// The task stays stopped, and can still be started from the panel.
     func ignoreOffer() {
         state.stoppedByItselfAt = nil
+    }
+
+    /// For dev mode: as if the app had stopped the task a while ago, or as if it had taken longer.
+    func pretend(_ task: TaskItem, stoppedAt: Date? = nil, tracked: TimeInterval? = nil) {
+        pause()
+        guard let index = state.tasks.firstIndex(where: { $0.id == task.id }) else { return }
+        var next = state
+        if let tracked { next.tasks[index].tracked = tracked }
+        if let stoppedAt { next.tasks[index].log(.idle, at: stoppedAt) }
+        next.activeID = task.id
+        next.stoppedByItselfAt = stoppedAt
+        state = next
     }
 
     func refresh() {

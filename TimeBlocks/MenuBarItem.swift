@@ -78,7 +78,12 @@ final class HoverOpener {
         NotificationCenter.default.addObserver(
             forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { if MenuBarItem.isPanelOpen { self?.watch() } }
+            MainActor.assumeIsolated {
+                guard MenuBarItem.isPanelOpen else { return }
+                self?.watch()
+                // The app is never the active one while its panel is open.
+                MenuBarItem.panels.forEach { $0.allowsToolTipsWhenApplicationIsInactive = true }
+            }
         }
         NSEvent.addLocalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown, .keyDown]

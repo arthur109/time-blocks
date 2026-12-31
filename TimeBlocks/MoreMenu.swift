@@ -1,16 +1,17 @@
 import SwiftUI
 
 /// The three dots: everything that isn't about today's tasks. What surrounds it is redrawn
-/// every second while a task runs. Being always equal keeps it out of that, because a menu
-/// that is rebuilt while it is open closes its submenu.
+/// every second while a task runs. Comparing only what matters here keeps it out of that,
+/// because a menu that is rebuilt while it is open closes its submenu.
 struct MoreMenu: View, Equatable {
-    nonisolated static func == (a: Self, b: Self) -> Bool { true }
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.hasTasks == b.hasTasks }
 
     @Environment(TaskStore.self) private var store
     @Environment(\.openSettings) private var openSettings
     @Environment(DevMode.self) private var devMode
     @Environment(Onboarding.self) private var onboarding
     @AppStorage(DevMode.key) private var isDevMode = false
+    let hasTasks: Bool
     let showHistory: () -> Void
 
     var body: some View {
@@ -32,6 +33,7 @@ struct MoreMenu: View, Equatable {
                     }
                     ForEach(devMode.triggers) { trigger in
                         Button(trigger.name, action: trigger.run)
+                            .disabled(trigger.needsTask && !hasTasks)
                     }
                 }
             }

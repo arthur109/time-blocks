@@ -12,6 +12,9 @@ struct BubbleMessage {
     /// Has two answers to press instead.
     var answers: Answers?
 
+    /// After No, it shrinks to say that the task is paused before it leaves.
+    var pausesOnNo = false
+
     /// Points at the menu bar item, and stays until it is pressed.
     var isExplanation = false
 
@@ -24,23 +27,12 @@ struct BubbleMessage {
     }
 }
 
-/// A message that drops out of the menu bar item and goes back up by itself. It never takes
-/// focus from what the person is doing, not even when it is pressed.
+/// A message that drops out of the menu bar item and goes back up by itself. What the
+/// messages say is in Popups.
 final class Bubble {
-    private final class Panel: NSPanel {
-        override var canBecomeKey: Bool { false }
-        override var canBecomeMain: Bool { false }
-        /// Glass is pale and flat in a window without focus. AppKit asks this to decide, so
-        /// the message gets the same background as the app's panel without taking focus.
-        @objc func hasKeyAppearance() -> Bool { true }
-    }
-
-    private final class Content: NSHostingView<BubbleView> {
-        /// The first click counts, although the window never has focus.
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    }
-
     private static let stay: TimeInterval = 5
+    /// How long it says that the task is paused.
+    private static let pausedStay: TimeInterval = 1.6
 
     private var panel: NSPanel?
     private var state: BubbleState?
@@ -56,18 +48,6 @@ final class Bubble {
         show(message, onAnswer: onPress.map { press in { _ in press() } }, onIgnore: onIgnore)
     }
 
-    func ask(
-        _ question: @autoclosure @escaping () -> String, about caption: String,
-        yes: @escaping () -> Void, no: @escaping () -> Void, onIgnore: @escaping () -> Void
-    ) {
-        show({ BubbleMessage(caption: caption, text: question(), answers: .init()) }, onAnswer: { $0 ? yes() : no() }, onIgnore: onIgnore)
-    }
-
-    func askForPlan(add: @escaping () -> Void) {
-        let answers = BubbleMessage.Answers(no: "Nothing", yes: "Add something", yesSymbol: "plus", isBelow: true)
-        show({ BubbleMessage(text: "What’s the plan for today?", answers: answers) }, onAnswer: { if $0 { add() } }, onIgnore: nil)
-    }
-
     /// Nothing else is shown until the person closes it.
     func explain(_ text: String, detail: String, then: @escaping () -> Void) {
         let answers = BubbleMessage.Answers(no: nil, yes: "OK")
@@ -79,16 +59,13 @@ final class Bubble {
 
     /// Showing something, or waiting to.
     private(set) var isBusy = false
-    /// How many there have been, to tell whether another one took over.
-    private(set) var count = 0
 
     /// The message is made when it appears, so times in it are right.
-    private func show(_ message: @escaping () -> BubbleMessage, onAnswer: ((Bool) -> Void)?, onIgnore: (() -> Void)?) {
+    func show(_ message: @escaping () -> BubbleMessage, onAnswer: ((Bool) -> Void)?, onIgnore: (() -> Void)?) {
         guard !isExplaining else { return onIgnore?() ?? () }
         showing?.cancel()
         panel?.orderOut(nil)
         isBusy = true
-        count += 1
         showing = Task {
             defer { if !Task.isCancelled { isBusy = false } }
             let reached = Date()
@@ -132,6 +109,17 @@ final class Bubble {
         }
     }
 
+    private func showPaused() {
+        guard let panel, let state else { return }
+        showing?.cancel()
+        panel.ignoresMouseEvents = true
+        state.isPaused = true
+        showing = Task {
+            try? await Task.sleep(for: .seconds(Self.pausedStay))
+            if !Task.isCancelled { hide() }
+        }
+    }
+
     /// Only the capsule takes clicks, not the empty space around it. Moving over it keeps
     /// it there, but a pointer that happens to be left in that spot does not.
     private func waitForAnswer(_ panel: NSPanel, _ state: BubbleState, until end: Date) async {
@@ -157,27 +145,15 @@ final class Bubble {
 
     private func present(_ message: BubbleMessage, _ state: BubbleState, onAnswer: ((Bool) -> Void)?) -> NSPanel? {
         guard let window = MenuBarItem.window, let screen = window.screen else { return nil }
-        let content = Content(rootView: BubbleView(message: message, state: state) { [weak self] answer in
+        let panel = FloatingPanel(level: .statusBar, content: BubbleView(message: message, state: state) { [weak self] answer in
             self?.isExplaining = false
-            self?.hide()
+            if message.pausesOnNo, !answer { self?.showPaused() } else { self?.hide() }
             onAnswer?(answer)
         })
-        let size = content.fittingSize
+        let size = panel.frame.size
         let x = min(max(window.frame.midX - size.width / 2, screen.frame.minX), screen.frame.maxX - size.width)
         state.arrow = message.isExplanation ? window.frame.midX - x - size.width / 2 : nil
-        let panel = Panel(
-            contentRect: NSRect(x: x, y: window.frame.minY - size.height, width: size.width, height: size.height),
-            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
-        )
-        panel.contentView = content
-        panel.level = .statusBar
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = false
-        panel.ignoresMouseEvents = true
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
+        panel.setFrameOrigin(NSPoint(x: x, y: window.frame.minY - size.height))
         panel.orderFrontRegardless()
         self.panel = panel
         self.state = state
@@ -188,6 +164,7 @@ final class Bubble {
 @Observable
 final class BubbleState {
     var isShown = false
+    var isPaused = false
     /// Where an arrow points at the menu bar item, from the middle.
     var arrow: CGFloat?
     /// Where the pointer is on the capsule.
@@ -214,6 +191,9 @@ struct BubbleView: View {
                 state.isShown ? .spring(duration: 0.5, bounce: 0.38) : .smooth(duration: 0.3), value: state.isShown
             )
             .padding(Self.room)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // Not before the question is nearly gone, which would stick out.
+            .animation(.smooth(duration: 0.4).delay(0.08), value: state.isPaused)
     }
 
     @ViewBuilder private var capsule: some View {
@@ -224,7 +204,34 @@ struct BubbleView: View {
         }
     }
 
+    /// The glass stays the same one and shrinks around what is left.
     private var label: some View {
+        content
+            .opacity(state.isPaused ? 0 : 1)
+            .animation(.smooth(duration: 0.12), value: state.isPaused)
+            .overlay(alignment: .top) {
+                if message.pausesOnNo {
+                    HStack(spacing: 7) {
+                        Image(systemName: "pause.fill").font(.system(size: 13))
+                        Text("Paused").font(.system(size: 15, weight: .semibold))
+                    }
+                    .fixedSize()
+                    .frame(width: PanelGlass.small.width, height: PanelGlass.small.height)
+                    .opacity(state.isPaused ? 1 : 0)
+                    .animation(.smooth(duration: 0.2).delay(0.2), value: state.isPaused)
+                    .accessibilityHidden(!state.isPaused)
+                }
+            }
+            .glassEffect(.regular, in: PanelGlass(
+                cornerRadius: cornerRadius, arrow: state.arrow.map(PanelGlass.Arrow.top), shrinking: state.isPaused ? 1 : 0
+            ))
+    }
+
+    private var cornerRadius: CGFloat? {
+        message.answers?.isBelow == true ? AnswerButton.height / 2 + Self.belowInset : nil
+    }
+
+    private var content: some View {
         let isBelow = message.answers?.isBelow == true
         let hasSmallLine = message.caption != nil || message.detail != nil
         let layout = isBelow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14)) : AnyLayout(HStackLayout(spacing: 20))
@@ -289,9 +296,6 @@ struct BubbleView: View {
         .padding(.trailing, isBelow ? Self.belowInset : message.answers != nil ? 16 : 28)
         .padding(.top, isBelow ? 18 : hasSmallLine ? 11 : 15)
         .padding(.bottom, isBelow ? Self.belowInset : hasSmallLine ? 11 : 15)
-        .glassEffect(.regular, in: PanelGlass(
-            cornerRadius: isBelow ? AnswerButton.height / 2 + Self.belowInset : nil, arrow: state.arrow
-        ))
     }
 
     /// The same around the buttons on three sides, so their round ends follow the corners.
@@ -326,42 +330,4 @@ private struct AnswerButton: View {
 
     /// Hovering isn't reported to a window without focus.
     private var isHovered: Bool { pointer.map(frame.contains) ?? false }
-}
-
-/// Glass gets thinner and clearer the smaller its shape is. A point without any area, far
-/// below the shape, makes this one count as big as the panel, so both look the same.
-private nonisolated struct PanelGlass: Shape {
-    /// Nil for a capsule.
-    let cornerRadius: CGFloat?
-    /// Where an arrow points up, from the middle.
-    var arrow: CGFloat?
-
-    func path(in rect: CGRect) -> Path {
-        var path = cornerRadius.map { RoundedRectangle(cornerRadius: $0).path(in: rect) } ?? Capsule().path(in: rect)
-        if let arrow { path = path.union(Self.arrow(at: CGPoint(x: rect.midX + arrow, y: rect.minY))) }
-        let point = CGPoint(x: rect.midX, y: rect.minY + 240)
-        path.move(to: point)
-        path.addLine(to: point)
-        path.closeSubpath()
-        return path
-    }
-
-    /// Flows out of the edge and has a round tip, as on a popover.
-    private static func arrow(at base: CGPoint) -> Path {
-        let half: CGFloat = 13, height: CGFloat = 8
-        return Path { path in
-            path.move(to: CGPoint(x: base.x - half, y: base.y + 1))
-            path.addLine(to: CGPoint(x: base.x - half, y: base.y))
-            path.addCurve(
-                to: CGPoint(x: base.x, y: base.y - height),
-                control1: CGPoint(x: base.x - half * 0.45, y: base.y), control2: CGPoint(x: base.x - half * 0.35, y: base.y - height)
-            )
-            path.addCurve(
-                to: CGPoint(x: base.x + half, y: base.y),
-                control1: CGPoint(x: base.x + half * 0.35, y: base.y - height), control2: CGPoint(x: base.x + half * 0.45, y: base.y)
-            )
-            path.addLine(to: CGPoint(x: base.x + half, y: base.y + 1))
-            path.closeSubpath()
-        }
-    }
 }

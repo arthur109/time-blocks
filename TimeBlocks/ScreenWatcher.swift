@@ -6,7 +6,7 @@ import os
 @available(macOS 27.0, *)
 final class ScreenWatcher {
     typealias Ask = (
-        _ question: String, _ caption: String,
+        _ question: Bubble.Question,
         _ yes: @escaping () -> Void, _ no: @escaping () -> Void, _ onIgnore: @escaping () -> Void
     ) -> Void
 
@@ -121,7 +121,7 @@ final class ScreenWatcher {
               ScreenAccess.canOffer, isAtMac() else { return }
         ScreenAccess.offered()
         ask(
-            Bubble.screenOffer, Bubble.screenOfferCaption,
+            .seeScreen,
             ScreenAccess.ask, ScreenAccess.refuse, {}
         )
     }
@@ -255,12 +255,9 @@ final class ScreenWatcher {
         settle()
         quietUntil = now().addingTimeInterval(Self.interval)
         ask(
-            Bubble.stillWorking, task.title,
+            .stillWorking(on: task.title),
             { [weak self] in self?.confirm(look, for: task) },
-            { [weak self] in
-                guard let self, self.store.running?.id == task.id else { return }
-                self.store.stop(at: since)
-            },
+            { [store] in store.stop(task, at: since) },
             { [weak self] in
                 guard let self else { return }
                 self.quietUntil = self.now().addingTimeInterval(Self.ignoredFor)
@@ -322,11 +319,8 @@ final class ScreenWatcher {
         quietUntil = now().addingTimeInterval(Self.interval)
         let key = "\(task.id)\n\(look.window)"
         ask(
-            Bubble.workingOnThis, task.title,
-            { [weak self] in
-                guard let self, self.store.running == nil, self.store.today.contains(where: { $0.id == task.id }) else { return }
-                self.store.start(task)
-            },
+            .workingOn(task.title),
+            { [store] in store.startIfNothingRuns(task) },
             { [weak self] in
                 guard let self else { return }
                 self.declined[key] = self.now().addingTimeInterval(24 * 60 * 60)

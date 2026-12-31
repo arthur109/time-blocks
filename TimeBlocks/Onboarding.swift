@@ -110,7 +110,7 @@ struct WhyView: View {
             .buttonStyle(.glassProminent)
             .buttonBorderShape(.capsule)
             .controlSize(.large)
-            .tint(.blue)
+            .tint(.action)
             .keyboardShortcut(.defaultAction)
         }
         .padding(.horizontal, 10)

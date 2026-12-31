@@ -4,6 +4,8 @@ import SwiftUI
 @Observable
 final class PanelRequest {
     var wantsForm = false
+    /// Dev mode shows the tip about completing at this task, whether or not it is time for it.
+    var tipFor: UUID?
 
     func add() {
         wantsForm = true
@@ -93,7 +95,13 @@ struct PanelView: View {
                 TaskForm(
                     task: task,
                     back: hasList ? { show(.list) } : nil,
-                    showHistory: showHistory
+                    showHistory: showHistory,
+                    remove: task.map { task in
+                        .init(
+                            archive: { leaveForm { store.archive(task) } },
+                            delete: { leaveForm { store.delete(task) } }
+                        )
+                    }
                 ) { title, minutes in
                     save(task, title: title, minutes: minutes)
                 }
@@ -165,12 +173,18 @@ struct PanelView: View {
     }
 
     private func save(_ task: TaskItem?, title: String, minutes: Int) {
-        withAnimation(.quick) {
+        leaveForm {
             if let task {
                 store.update(task, title: title, minutes: minutes)
             } else {
                 store.add(title: title, minutes: minutes)
             }
+        }
+    }
+
+    private func leaveForm(after change: () -> Void) {
+        withAnimation(.quick) {
+            change()
             requested = .list
         }
     }
