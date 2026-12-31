@@ -114,7 +114,7 @@ struct TaskList: View {
             HStack {
                 IconButton(title: "Add Task", symbol: "plus", size: 15, edge: .leading, action: add)
                 Spacer()
-                MoreMenu(showHistory: showHistory)
+                MoreMenu(showHistory: showHistory).equatable()
             }
             .padding(.horizontal, 10 + PanelView.inset)
             .frame(height: Self.barHeight)
@@ -177,17 +177,7 @@ struct TaskList: View {
                     .rowHover(task.id, hovered: $hovered)
                     .gesture(pressing(task))
                     .contextMenu {
-                        if store.progress(of: task) > 0 {
-                            Button("Reset", systemImage: "arrow.counterclockwise") {
-                                withAnimation(.quick) { store.reset(task) }
-                            }
-                        }
-                        Button("Archive", systemImage: "archivebox") {
-                            withAnimation(.quick) { store.archive(task) }
-                        }
-                        Button("Delete", systemImage: "trash", role: .destructive) {
-                            withAnimation(.quick) { store.delete(task) }
-                        }
+                        TaskMenu(task: task, canReset: store.progress(of: task) > 0, store: store).equatable()
                     }
                     .accessibilityAction(named: "Edit") { edit(task) }
                     .offset(y: isDragged ? drag!.top : top(of: .task(task.id), in: entries))
@@ -352,7 +342,7 @@ private struct TaskRow: View {
         .buttonStyle(.plain)
         // As in a menu, everything on the highlighted row stands out.
         .foregroundStyle(isHighlighted || isPill ? .primary : .secondary)
-        .onPointer { isOnPill = $0 }
+        .onHover { isOnPill = $0 }
         .allowsHitTesting(showsSymbol)
         // The same space around the pill on three sides.
         .padding(.trailing, isPill ? -Self.overhang(of: pillHeight) : 0)
@@ -426,6 +416,30 @@ private nonisolated struct TrailingArea: Shape {
     func path(in rect: CGRect) -> Path {
         guard let width else { return Path(rect.insetBy(dx: -6, dy: -6)) }
         return Path(CGRect(x: rect.maxX - width, y: rect.minY - 6, width: width + 6, height: rect.height + 12))
+    }
+}
+
+/// A menu that changes while it is open closes its submenus and forgets what is highlighted,
+/// so this one ignores the running clock.
+private struct TaskMenu: View, Equatable {
+    let task: TaskItem
+    let canReset: Bool
+    let store: TaskStore
+
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.task.id == b.task.id && a.canReset == b.canReset }
+
+    var body: some View {
+        if canReset {
+            Button("Reset", systemImage: "arrow.counterclockwise") {
+                withAnimation(.quick) { store.reset(task) }
+            }
+        }
+        Button("Archive", systemImage: "archivebox") {
+            withAnimation(.quick) { store.archive(task) }
+        }
+        Button("Delete", systemImage: "trash", role: .destructive) {
+            withAnimation(.quick) { store.delete(task) }
+        }
     }
 }
 

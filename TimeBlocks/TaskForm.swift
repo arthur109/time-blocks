@@ -76,7 +76,7 @@ struct TaskForm: View {
         }
         .overlay(alignment: .bottomTrailing) {
             if back == nil {
-                MoreMenu(showHistory: showHistory).padding(.trailing, 10)
+                MoreMenu(showHistory: showHistory).equatable().padding(.trailing, 10)
             }
         }
         .onChange(of: focus) { old, _ in

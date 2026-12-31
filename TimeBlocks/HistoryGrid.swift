@@ -48,7 +48,7 @@ struct HistoryGrid: View {
                 .frame(width: Self.cell, height: Self.cell)
         }
         .buttonStyle(.plain)
-        .onPointer { inside in
+        .onHover { inside in
             if inside { hovered = date } else if hovered == date { hovered = nil }
         }
         .accessibilityLabel("\(HistoryDay.name(of: date, exact: true)), \(DurationText.string(spent: spent))")

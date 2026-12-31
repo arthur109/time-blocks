@@ -119,7 +119,7 @@ private struct SelectionMaterial: NSViewRepresentable {
 
 extension View {
     func rowHover(_ id: UUID, hovered: Binding<UUID?>) -> some View {
-        onPointer { inside in
+        onHover { inside in
             if inside { hovered.wrappedValue = id } else if hovered.wrappedValue == id { hovered.wrappedValue = nil }
         }
     }

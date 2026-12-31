@@ -32,7 +32,6 @@ struct PanelView: View {
     @Environment(PanelRequest.self) private var request
     @Environment(Onboarding.self) private var onboarding
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pointer = Pointer()
     @State private var requested = Screen.list
     @State private var editing: TaskItem?
     @State private var viewing: TaskItem?
@@ -135,8 +134,6 @@ struct PanelView: View {
         .clipped()
         .padding(.top, Self.inset)
         .animation(.quick, value: size)
-        .background { PointerReader(pointer: pointer) }
-        .environment(pointer)
         .onAppear { store.refresh() }
         .onChange(of: store.today.count + store.tomorrow.count, initial: true) { _, tasks in onboarding.has(tasks: tasks) }
         .onChange(of: store.active?.id, initial: true) { if store.active != nil { onboarding.started() } }

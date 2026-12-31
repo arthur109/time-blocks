@@ -20,7 +20,6 @@
 		4D0568E5FDE03BD21980352A /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2A22363C10BA7BE2EA00035 /* SettingsView.swift */; };
 		4DB996704872799D8FB1B2FF /* TrainingData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 954843F6BE73DE97A54E96DF /* TrainingData.swift */; };
 		523D2B5E507E834BFAF9662E /* TaskDetails.swift in Sources */ = {isa = PBXBuildFile; fileRef = 352FD1CF981A1FB3F28D7041 /* TaskDetails.swift */; };
-		55206E4E5A1556B3921CF353 /* Pointer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2E52FFAA08783BAEF6822A5 /* Pointer.swift */; };
 		695F409E0DA537ED027F7766 /* IconButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07066C23ECBF3FD4434422C9 /* IconButton.swift */; };
 		739B6B067ADED1E287F3AED4 /* MenuBarLabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1851831663C68B900B3C431 /* MenuBarLabel.swift */; };
 		7739E8EAA348485FEF9209B0 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E579F539FADAB377E9FDCB4 /* HistoryView.swift */; };
@@ -76,7 +75,6 @@
 		E1B6BBAD34F65F0121C40A98 /* UpdateManifest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateManifest.swift; sourceTree = "<group>"; };
 		E5EBDC2C0E864BDA3DFF00B9 /* ProgressBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressBar.swift; sourceTree = "<group>"; };
 		EDD30B72940B81E342052157 /* ScreenWatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenWatcher.swift; sourceTree = "<group>"; };
-		F2E52FFAA08783BAEF6822A5 /* Pointer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pointer.swift; sourceTree = "<group>"; };
 		F368FE762CE6FDE6E5DA6B57 /* FrontWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrontWindow.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -116,7 +114,6 @@
 				06E03A7FE769F084A2DEF9F3 /* MoreMenu.swift */,
 				32CD22C7BD1BFBB3BD184B56 /* Onboarding.swift */,
 				17B24ED729598B6AD117F90F /* PanelView.swift */,
-				F2E52FFAA08783BAEF6822A5 /* Pointer.swift */,
 				92001EBDCB6467DF473E649C /* Popups.swift */,
 				E5EBDC2C0E864BDA3DFF00B9 /* ProgressBar.swift */,
 				CD9F49F6C1EEA5E8D5E22152 /* Row.swift */,
@@ -211,7 +208,6 @@
 				F9DBD6088DEF2FCA209813A0 /* MoreMenu.swift in Sources */,
 				036750401FD37D6150BED57A /* Onboarding.swift in Sources */,
 				40D8E0204DC4D14E7EA315CD /* PanelView.swift in Sources */,
-				55206E4E5A1556B3921CF353 /* Pointer.swift in Sources */,
 				9204D3B93A79E7117135FF31 /* Popups.swift in Sources */,
 				4190D4B74040B35AEC459BB1 /* ProgressBar.swift in Sources */,
 				CF152B022E6F05ABE00C6E23 /* Row.swift in Sources */,
@@ -367,7 +363,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.9;
+				MARKETING_VERSION = 1.1.10;
 				PRODUCT_BUNDLE_IDENTIFIER = com.arthur109.timeblocks;
 				PRODUCT_MODULE_NAME = TimeBlocks;
 				PRODUCT_NAME = "Time Blocks";
@@ -390,7 +386,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.1.9;
+				MARKETING_VERSION = 1.1.10;
 				PRODUCT_BUNDLE_IDENTIFIER = com.arthur109.timeblocks;
 				PRODUCT_MODULE_NAME = TimeBlocks;
 				PRODUCT_NAME = "Time Blocks";

@@ -1,7 +1,11 @@
 import SwiftUI
 
-/// The three dots: everything that isn't about today's tasks.
-struct MoreMenu: View {
+/// The three dots: everything that isn't about today's tasks. What surrounds it is redrawn
+/// every second while a task runs. Being always equal keeps it out of that, because a menu
+/// that is rebuilt while it is open closes its submenu.
+struct MoreMenu: View, Equatable {
+    nonisolated static func == (a: Self, b: Self) -> Bool { true }
+
     @Environment(TaskStore.self) private var store
     @Environment(\.openSettings) private var openSettings
     @Environment(DevMode.self) private var devMode

@@ -56,6 +56,7 @@ final class HoverOpener {
 
     private let pointer: () -> NSPoint
     private var timer: Timer?
+    private var listener: Any?
     /// Opened by hovering, and not used yet.
     private var isPeeking = false
     /// It takes a moment to open, so not being open yet doesn't mean it was closed.
@@ -73,8 +74,12 @@ final class HoverOpener {
     }
 
     private func startMonitoring() {
-        // Seeing the pointer move over other apps needs no permission.
-        NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in self?.watch() }
+        listen()
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { if MenuBarItem.isPanelOpen { self?.watch() } }
+        }
         NSEvent.addLocalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown, .keyDown]
         ) { [weak self] event in
@@ -83,10 +88,23 @@ final class HoverOpener {
         }
     }
 
+    /// Seeing the pointer move over other apps needs no permission. But as long as an app
+    /// listens to that, macOS holds back the movement in its own windows, up to seconds, and
+    /// with it all hovering in the panel. So this never listens while the panel is open.
+    private func listen() {
+        guard listener == nil else { return }
+        listener = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
+            guard let self, isNearMenuBar else { return }
+            watch()
+        }
+    }
+
     /// No events come in while the pointer is over the item itself, so from nearby on, this
-    /// looks for itself.
+    /// looks for itself instead.
     private func watch() {
-        guard timer == nil, isNearMenuBar else { return }
+        if let listener { NSEvent.removeMonitor(listener) }
+        listener = nil
+        guard timer == nil else { return }
         // Not while a menu is open, which can reach outside the panel.
         timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.check() }
@@ -139,9 +157,10 @@ final class HoverOpener {
             leftPanel = nil
         }
 
-        if !isPeeking, !isNearMenuBar {
+        if !isPeeking, !isOpen, !isNearMenuBar {
             timer?.invalidate()
             timer = nil
+            listen()
         }
     }
 
