@@ -16,6 +16,8 @@ final class Updater {
     private static let interval = Duration.seconds(15 * 60)
 
     @ObservationIgnored private let prepareForRestart: () -> Void
+    /// Ready to restart, as soon as nobody is in the app or asks for it.
+    @ObservationIgnored private var isWaiting = false
 
     init(prepareForRestart: @escaping () -> Void) {
         self.prepareForRestart = prepareForRestart
@@ -29,7 +31,8 @@ final class Updater {
     }
 
     func update(isManual: Bool) async {
-        guard status != .checking, status != .updating else { return }
+        if isWaiting, isManual { return isWaiting = false }
+        guard !isWaiting, status != .checking, status != .updating else { return }
         status = .checking
         do {
             let manifest = try JSONDecoder().decode(
@@ -44,7 +47,13 @@ final class Updater {
             let zip = try await download("download/v\(manifest.version)/Time-Blocks.zip")
             guard manifest.matches(zip) else { throw Failure() }
             let app = try await unpack(zip, version: manifest.version)
-            while !isManual, isInUse { try await Task.sleep(for: .seconds(5)) }
+            if !isManual, isInUse {
+                status = .idle
+                isWaiting = true
+                while isWaiting, isInUse { try await Task.sleep(for: .seconds(1)) }
+                isWaiting = false
+                status = .updating
+            }
             _ = try FileManager.default.replaceItemAt(Bundle.main.bundleURL, withItemAt: app)
             restart()
         } catch {

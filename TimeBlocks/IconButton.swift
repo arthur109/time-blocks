@@ -2,6 +2,9 @@ import SwiftUI
 
 /// A plain icon whose visible edge, not its frame, lines up with the text around it.
 struct IconButton: View {
+    /// Of every bar with these buttons, so they stay where they are from screen to screen.
+    static let barHeight: CGFloat = 36
+
     let title: String
     let symbol: String
     let size: CGFloat

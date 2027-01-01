@@ -6,7 +6,13 @@ targets:
   TimeBlocks:
     type: application
     platform: macOS
-    sources: [TimeBlocks]
+    sources:
+      - path: TimeBlocks
+        excludes: [AppIcon.icon]
+      # Made with Icon Composer. Not a folder of files to copy, but one document.
+      - path: TimeBlocks/AppIcon.icon
+        type: file
+        buildPhase: resources
     info:
       path: TimeBlocks/Info.plist
       properties:
@@ -18,9 +24,10 @@ targets:
     settings:
       base:
         PRODUCT_NAME: Time Blocks
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         PRODUCT_MODULE_NAME: TimeBlocks
         PRODUCT_BUNDLE_IDENTIFIER: com.arthur109.timeblocks
-        MARKETING_VERSION: "1.1.11"
+        MARKETING_VERSION: "1.1.12"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "6.0"
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor

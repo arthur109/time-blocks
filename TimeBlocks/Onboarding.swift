@@ -4,7 +4,7 @@ import SwiftUI
 /// normal screens, with one hint at a time. Quitting halfway keeps the place.
 @Observable
 final class Onboarding {
-    enum Step: String { case why, add, start }
+    enum Step: String { case why, signIn, add, start }
 
     private static let key = "onboarding"
 
@@ -35,7 +35,7 @@ final class Onboarding {
         switch step {
         case .add: "Add two things you want to do today, and how long you think they’ll take."
         case .start: "When you’re ready to start one, press play next to it."
-        case .why, nil: nil
+        case .why, .signIn, nil: nil
         }
     }
 
@@ -47,8 +47,13 @@ final class Onboarding {
         }
     }
 
-    func understood() {
-        if step == .why { step = .add }
+    func understood(canSignIn: Bool) {
+        if step == .why { step = canSignIn ? .signIn : .add }
+    }
+
+    /// Whoever already has tasks from another device knows how it works.
+    func answeredSignIn(hasTasks: Bool = false) {
+        if step == .signIn { step = hasTasks && trial == nil ? nil : .add }
     }
 
     func has(tasks: Int) {
@@ -115,5 +120,98 @@ struct WhyView: View {
         }
         .padding(.horizontal, 10)
         .padding(.bottom, 10)
+    }
+}
+
+/// The only screen until someone has signed in, and after signing out.
+struct SignInView: View {
+    static func size(isAsking: Bool) -> CGSize { CGSize(width: 300, height: isAsking ? 140 : 132) }
+
+    /// Whether the account already has tasks.
+    let next: (Bool) -> Void
+
+    @Environment(Sync.self) private var sync
+    @Environment(Onboarding.self) private var onboarding
+    /// The person's own, also while the panel shows others for a try.
+    let store: TaskStore
+    @State private var isBusy = false
+    @State private var hasFailed = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(text)
+                .font(.system(size: 14))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 14)
+                .frame(maxHeight: .infinity)
+            Button { if !NSApp.isRepeatClick { sync.asksAboutTasks ? finish(addingTasks: true) : signIn() } } label: {
+                Group {
+                    if sync.asksAboutTasks {
+                        Text("Add")
+                    } else {
+                        Label("Sign in with Apple", systemImage: "apple.logo")
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.glassProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .tint(.action)
+            .keyboardShortcut(.defaultAction)
+            if sync.asksAboutTasks {
+                Button { if !NSApp.isRepeatClick { finish(addingTasks: false) } } label: {
+                    Text("Don’t add").frame(maxWidth: .infinity).padding(.vertical, 7).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+            }
+        }
+        .disabled(isBusy)
+        .padding(.horizontal, 10)
+        .padding(.bottom, sync.asksAboutTasks ? 3 : 10)
+        .overlay(alignment: .topTrailing) {
+            MoreMenu(hasTasks: false, showHistory: nil).equatable().padding(.trailing, 10)
+        }
+        .task(id: sync.isSignedIn) {
+            // Someone may also sign in from Settings.
+            if sync.isSignedIn, !isBusy, onboarding.trial == nil { next(!store.state.tasks.isEmpty) }
+        }
+    }
+
+    private var text: String {
+        if hasFailed { return "That didn’t work. Try again." }
+        if sync.asksAboutTasks { return "Add this Mac’s tasks to this account? They’re from another account." }
+        return "Sign in to have your tasks on your iPhone too."
+    }
+
+    private func finish(addingTasks: Bool) {
+        do {
+            try sync.finishSignIn(addingTasks: addingTasks)
+            next(!store.state.tasks.isEmpty)
+        } catch {
+            hasFailed = true
+        }
+    }
+
+    private func signIn() {
+        // While trying the onboarding again, someone may be signed in already.
+        if sync.isSignedIn { return next(false) }
+        isBusy = true
+        hasFailed = false
+        Task {
+            defer { isBusy = false }
+            do {
+                let isDone = try await sync.signInOnWeb()
+                if isDone, !sync.asksAboutTasks {
+                    await sync.flush()
+                    next(!store.state.tasks.isEmpty)
+                }
+            } catch {
+                hasFailed = true
+            }
+            // Apple's page took the focus, which closes the panel.
+            MenuBarItem.open()
+        }
     }
 }

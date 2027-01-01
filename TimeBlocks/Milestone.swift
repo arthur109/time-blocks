@@ -21,9 +21,10 @@ nonisolated struct Milestone: Equatable {
             Milestone(remaining: tenth * 60, text: left(tenth)),
             Milestone(remaining: 15 * 60, text: left(15)),
         ]
-        let closest = min(max(20, total / 20), 5 * 60)
         var kept: [Milestone] = []
-        for milestone in byImportance where milestone.remaining < total {
+        for (index, milestone) in byImportance.enumerated() where milestone.remaining < total {
+            // The last one only helps where there is a long time without any.
+            let closest = index == 3 ? 5 * 60 : min(max(20, total / 20), 5 * 60)
             if kept.allSatisfy({ abs($0.remaining - milestone.remaining) >= closest }) {
                 kept.append(milestone)
             }

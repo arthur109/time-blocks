@@ -69,7 +69,7 @@ struct TaskForm: View {
                     .disabled(trimmedTitle.isEmpty)
                     .padding(.trailing, 3)
             }
-            .frame(height: 36)
+            .frame(height: IconButton.barHeight)
 
             VStack(alignment: .leading, spacing: 4) {
                 TextField("Task", text: $title, prompt: Text(""))

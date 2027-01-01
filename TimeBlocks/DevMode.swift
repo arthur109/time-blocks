@@ -18,7 +18,7 @@ final class DevMode {
     /// In the order of the menu.
     private(set) var triggers: [Trigger] = []
 
-    init(store: TaskStore, bubble: Bubble, request: PanelRequest) {
+    init(store: TaskStore, bubble: Bubble, request: PanelRequest, phoneOffer: PhoneOffer) {
         func add(_ name: String, show: @escaping () -> Void) {
             triggers.append(Trigger(name: name, needsTask: false) {
                 MenuBarItem.close()
@@ -32,11 +32,23 @@ final class DevMode {
                 show(task)
             })
         }
+        /// Runs the task from just before, so it comes up by itself.
+        func reach(_ milestone: Milestone, in task: TaskItem) {
+            store.pretend(task, tracked: task.duration - TimeInterval(milestone.remaining) - 1)
+            if let task = store.active { store.start(task) }
+        }
         func offerToContinue(_ task: TaskItem) {
             bubble.offerToContinue(task, in: store, onPress: { store.start(task) })
         }
 
         add("Plan for today") { bubble.askForPlan(add: request.add) }
+        add("Get on iPhone") {
+            Task {
+                try? await Task.sleep(for: .milliseconds(500))
+                phoneOffer.showNext()
+                MenuBarItem.open()
+            }
+        }
         addForTask("Check it off") { task in
             request.tipFor = task.id
             Task {
@@ -44,8 +56,12 @@ final class DevMode {
                 MenuBarItem.open()
             }
         }
-        addForTask("Time left") { bubble.tell(Milestone.all(minutes: $0.minutes)[0], about: $0.title) }
-        addForTask("Time’s up") { bubble.tell(Milestone.all(minutes: $0.minutes).last!, about: $0.title) }
+        addForTask("Now running") { task in
+            if store.running == nil { store.start(task) }
+            bubble.showRunning(in: store, edit: request.edit)
+        }
+        addForTask("Time left") { reach(Milestone.all(minutes: $0.minutes)[0], in: $0) }
+        addForTask("Time’s up") { reach(Milestone.all(minutes: $0.minutes).last!, in: $0) }
         addForTask("Count the last minutes") { task in
             let stoppedAt = Date(timeIntervalSinceNow: -12 * 60)
             store.pretend(task, stoppedAt: stoppedAt)

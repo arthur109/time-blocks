@@ -4,10 +4,16 @@ import SwiftUI
 @Observable
 final class PanelRequest {
     var wantsForm = false
+    /// What the form is for, or nil for a new task.
+    private(set) var editing: TaskItem?
     /// Dev mode shows the tip about completing at this task, whether or not it is time for it.
     var tipFor: UUID?
 
-    func add() {
+    func add() { open(nil) }
+    func edit(_ task: TaskItem) { open(task) }
+
+    private func open(_ task: TaskItem?) {
+        editing = task
         wantsForm = true
         MenuBarItem.open()
     }
@@ -19,7 +25,7 @@ struct OnboardedPanel: View {
     @Environment(Onboarding.self) private var onboarding
 
     var body: some View {
-        PanelView()
+        PanelView(ownStore: store)
             .environment(onboarding.trial ?? store)
             .id(onboarding.trial == nil)
     }
@@ -28,11 +34,16 @@ struct OnboardedPanel: View {
 /// The panel under the menu bar item. It slides between the task list and what opens over
 /// it: the form for adding or editing a task, and the history with each task's details.
 struct PanelView: View {
-    private enum Screen { case list, form, history, details, why }
+    private enum Screen { case list, form, history, details, why, signIn, phone }
+
+    /// Not the one that is shown while someone looks at the onboarding again.
+    let ownStore: TaskStore
 
     @Environment(TaskStore.self) private var store
     @Environment(PanelRequest.self) private var request
     @Environment(Onboarding.self) private var onboarding
+    @Environment(Sync.self) private var sync
+    @Environment(PhoneOffer.self) private var phoneOffer
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var requested = Screen.list
     @State private var editing: TaskItem?
@@ -54,11 +65,13 @@ struct PanelView: View {
     private var hasList: Bool { onboarding.hint != nil || !store.isEmpty || store.isDoneForToday }
     private var screen: Screen {
         if onboarding.step == .why { return .why }
+        if onboarding.step == .signIn || (onboarding.trial == nil && sync.needsSignIn) { return .signIn }
         return switch requested {
         case .form: .form
         case .details where viewing != nil: .details
         case .history where !store.history.isEmpty: .history
-        case .list, .history, .details, .why: hasList ? .list : .form
+        case .phone: .phone
+        case .list, .history, .details, .why, .signIn: hasList ? .list : .form
         }
     }
 
@@ -67,6 +80,8 @@ struct PanelView: View {
         case .list: TaskList.size(in: store, isDragging: isDragging, hint: onboarding.hint)
         case .form: TaskForm.size
         case .why: WhyView.size
+        case .signIn: SignInView.size(isAsking: sync.asksAboutTasks)
+        case .phone: PhoneView.size
         case .history: HistoryView.size(of: store.history, showsGraph: showsGraph)
         case .details: CGSize(width: viewing.map(TaskDetails.width) ?? 0, height: detailsHeight)
         }
@@ -86,34 +101,56 @@ struct PanelView: View {
                     showsPlay: onboarding.step == .start,
                     add: { openForm(nil) },
                     edit: { openForm($0) },
-                    showHistory: showHistory
+                    showHistory: showHistory,
+                    showPhone: { show(.phone) }
                 )
                 .frame(width: size.width)
                 .transition(slide(from: .leading))
             case .form:
                 let task = requested == .form ? editing : nil
-                TaskForm(
-                    task: task,
-                    back: hasList ? { show(.list) } : nil,
-                    showHistory: showHistory,
-                    remove: task.map { task in
-                        .init(
-                            archive: { leaveForm { store.archive(task) } },
-                            delete: { leaveForm { store.delete(task) } }
-                        )
+                ZStack {
+                    TaskForm(
+                        task: task,
+                        back: hasList ? { show(.list) } : nil,
+                        showHistory: showHistory,
+                        remove: task.map { task in
+                            .init(
+                                archive: { leaveForm { store.archive(task) } },
+                                delete: { leaveForm { store.delete(task) } }
+                            )
+                        }
+                    ) { title, minutes in
+                        save(task, title: title, minutes: minutes)
                     }
-                ) { title, minutes in
-                    save(task, title: title, minutes: minutes)
+                    // When the only task goes away, its form makes room for an empty one.
+                    .id(task?.id)
+                    .transition(.opacity)
                 }
                 .padding([.horizontal, .bottom], Self.inset)
                 .frame(width: size.width, height: size.height)
                 .id(formID)
                 .transition(slide(from: .trailing))
             case .why:
-                WhyView { withAnimation(.quick) { onboarding.understood() } }
-                    .padding([.horizontal, .bottom], Self.inset)
-                    .frame(width: size.width, height: size.height)
-                    .transition(.opacity)
+                WhyView {
+                    let canSignIn = sync.isAvailable && (!sync.isSignedIn || onboarding.trial != nil)
+                    withAnimation(.quick) { onboarding.understood(canSignIn: canSignIn) }
+                }
+                .padding([.horizontal, .bottom], Self.inset)
+                .frame(width: size.width, height: size.height)
+                .transition(.opacity)
+            case .signIn:
+                SignInView(
+                    next: { hasTasks in withAnimation(.quick) { onboarding.answeredSignIn(hasTasks: hasTasks) } },
+                    store: ownStore
+                )
+                .padding([.horizontal, .bottom], Self.inset)
+                .frame(width: size.width, height: size.height)
+                .transition(slide(from: .trailing))
+            case .phone:
+                PhoneView(link: phoneOffer.link, back: { show(.list) })
+                    .padding(.horizontal, Self.inset)
+                    .frame(width: size.width, height: size.height, alignment: .top)
+                    .transition(slide(from: .trailing))
             case .history:
                 HistoryView(
                     width: size.width,
@@ -145,10 +182,18 @@ struct PanelView: View {
         .onAppear { store.refresh() }
         .onChange(of: store.today.count + store.tomorrow.count, initial: true) { _, tasks in onboarding.has(tasks: tasks) }
         .onChange(of: store.active?.id, initial: true) { if store.active != nil { onboarding.started() } }
+        .onChange(of: sync.needsSignIn) {
+            viewing = nil
+            requested = .list
+        }
+        // Another device finished or deleted it meanwhile.
+        .onChange(of: requested == .form && editing.map(store.isOpen) == false) { _, isGone in
+            if isGone { show(.list) }
+        }
         .onChange(of: request.wantsForm, initial: true) {
             guard request.wantsForm else { return }
             request.wantsForm = false
-            openForm(nil)
+            openForm(request.editing)
         }
     }
 

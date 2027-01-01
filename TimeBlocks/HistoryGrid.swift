@@ -5,22 +5,27 @@ struct HistoryGrid: View {
     let days: [HistoryDay]
     let width: CGFloat
     @Binding var hovered: Date?
+    /// Everything is drawn this much larger, for fingers.
+    var scale: CGFloat = 1
     let select: (Date) -> Void
 
     private static let cell: CGFloat = 18
     private static let gap: CGFloat = 3
     static let height = cell * 7 + gap * 6
 
+    private var cell: CGFloat { Self.cell * scale }
+    private var gap: CGFloat { Self.gap * scale }
+
     var body: some View {
-        let weeks = Int((width + Self.gap) / (Self.cell + Self.gap))
+        let weeks = Int((width + gap) / (cell + gap))
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: .now)
         let thisWeek = calendar.dateInterval(of: .weekOfYear, for: today)!.start
         let spent = Dictionary(uniqueKeysWithValues: days.map { ($0.date, $0.spent) })
 
-        HStack(alignment: .top, spacing: Self.gap) {
+        HStack(alignment: .top, spacing: gap) {
             ForEach(0..<weeks, id: \.self) { week in
-                VStack(spacing: Self.gap) {
+                VStack(spacing: gap) {
                     ForEach(0..<7, id: \.self) { weekday in
                         let offset = (week - weeks + 1) * 7 + weekday
                         let date = calendar.date(byAdding: .day, value: offset, to: thisWeek)!
@@ -31,21 +36,21 @@ struct HistoryGrid: View {
                 }
             }
         }
-        .frame(height: Self.height, alignment: .top)
+        .frame(height: Self.height * scale, alignment: .top)
     }
 
     private func square(_ date: Date, spent: TimeInterval) -> some View {
         let hours = Int((spent / 3600).rounded())
         return Button { select(date) } label: {
-            RoundedRectangle(cornerRadius: 4)
+            RoundedRectangle(cornerRadius: 4 * scale)
                 .fill(.primary.opacity(Self.shade(spent)))
                 .strokeBorder(.primary.opacity(hovered == date ? 0.6 : 0), lineWidth: 1)
                 .overlay {
                     if hours > 0 {
-                        Text("\(hours)").font(.system(size: 10, weight: .medium).monospacedDigit())
+                        Text("\(hours)").font(.system(size: 10 * scale, weight: .medium).monospacedDigit())
                     }
                 }
-                .frame(width: Self.cell, height: Self.cell)
+                .frame(width: cell, height: cell)
         }
         .buttonStyle(.plain)
         .onHover { inside in

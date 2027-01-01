@@ -16,7 +16,7 @@ xcodebuild -project TimeBlocks.xcodeproj -scheme TimeBlocks -configuration Relea
   -destination 'generic/platform=macOS' -derivedDataPath build DEPLOYMENT_POSTPROCESSING=YES build > build/release.log 2>&1 \
   || { grep 'error:' build/release.log; exit 1 }
 
-rm -rf "$out" && mkdir -p "$out/dmg"
+rm -rf "$out" && mkdir -p "$out"
 
 # With a Developer ID certificate the app opens on any Mac without a warning.
 identity=$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)
@@ -32,9 +32,7 @@ codesign --verify --strict "$app"
 ditto -c -k --keepParent "$app" "$out/Time-Blocks.zip"
 swift Tools/sign.swift manifest "$key" "$version" "$out/Time-Blocks.zip" > "$out/update.json"
 
-ditto "$app" "$out/dmg/Time Blocks.app"
-ln -s /Applications "$out/dmg/Applications"
-hdiutil create -quiet -volname "Time Blocks" -srcfolder "$out/dmg" -format UDZO "$out/Time-Blocks.dmg"
+Tools/dmg/make.sh "$app" "$out/Time-Blocks.dmg"
 if [[ -n "$identity" ]]; then
   codesign --timestamp --sign "$identity" "$out/Time-Blocks.dmg"
   xcrun notarytool submit "$out/Time-Blocks.dmg" --keychain-profile time-blocks --wait

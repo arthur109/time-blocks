@@ -4,19 +4,29 @@ struct BubbleMessage {
     var caption: String?
     let text: String
     var detail: String?
-    /// A task's time, over its progress or, without that, over "overtime".
-    var time: String?
-    var progress: Double?
+    /// A task's time, read again whenever it changes.
+    var timer: (() -> Timer)?
     /// Shows what pressing it does.
     var symbol: String?
     /// Has two answers to press instead.
     var answers: Answers?
+
+    /// A task as in the list, instead of everything above. It works like there, too.
+    var row: PillRow?
 
     /// After No, it shrinks to say that the task is paused before it leaves.
     var pausesOnNo = false
 
     /// Points at the menu bar item, and stays until it is pressed.
     var isExplanation = false
+
+    struct Timer {
+        let time: String
+        /// Under the time. Without it, that is "overtime".
+        let progress: Double?
+        /// The room it takes, so the message keeps its size while the time runs.
+        let width: CGFloat
+    }
 
     struct Answers {
         var no: String? = "No"
@@ -33,6 +43,9 @@ final class Bubble {
     private static let stay: TimeInterval = 5
     /// How long it says that the task is paused.
     private static let pausedStay: TimeInterval = 1.6
+
+    /// That time is up, until someone is there.
+    var missedAlert: MissedAlert?
 
     private var panel: NSPanel?
     private var state: BubbleState?
@@ -59,6 +72,27 @@ final class Bubble {
 
     /// Showing something, or waiting to.
     private(set) var isBusy = false
+    /// What that is can be answered.
+    private var isAsking = false
+    private var waiting: Task<Void, Never>?
+
+    /// Runs this once the question that is up is gone, if there is one. It is dropped like any
+    /// message when that takes long.
+    func afterQuestion(_ show: @escaping () -> Void) {
+        waiting?.cancel()
+        guard isBusy, isAsking else { return show() }
+        waiting = Task {
+            let since = Date()
+            while isBusy, isAsking {
+                try? await Task.sleep(for: .milliseconds(200))
+                guard !Task.isCancelled else { return }
+            }
+            if since.timeIntervalSinceNow > -Self.patience { show() }
+        }
+    }
+
+    /// How long a message that only tells something stays true.
+    private static let patience: TimeInterval = 30
 
     /// The message is made when it appears, so times in it are right.
     func show(_ message: @escaping () -> BubbleMessage, onAnswer: ((Bool) -> Void)?, onIgnore: (() -> Void)?) {
@@ -66,6 +100,7 @@ final class Bubble {
         showing?.cancel()
         panel?.orderOut(nil)
         isBusy = true
+        isAsking = onAnswer != nil
         showing = Task {
             defer { if !Task.isCancelled { isBusy = false } }
             let reached = Date()
@@ -75,7 +110,7 @@ final class Bubble {
                 try? await Task.sleep(for: .milliseconds(200))
                 guard !Task.isCancelled else { return }
             }
-            guard onAnswer != nil || reached.timeIntervalSinceNow > -30 else { return }
+            guard onAnswer != nil || reached.timeIntervalSinceNow > -Self.patience else { return }
             let state = BubbleState()
             let message = message()
             guard let panel = present(message, state, onAnswer: onAnswer) else { return }
@@ -125,20 +160,25 @@ final class Bubble {
     private func waitForAnswer(_ panel: NSPanel, _ state: BubbleState, until end: Date) async {
         var end = end
         var pointer = NSEvent.mouseLocation
-        while Date() < end, !Task.isCancelled {
+        while Date() < end, !state.isDone, !Task.isCancelled {
             let room = BubbleView.room
             let frame = panel.frame
             let capsule = NSRect(
                 x: frame.minX + room.leading, y: frame.minY + room.bottom,
                 width: frame.width - room.leading - room.trailing, height: frame.height - room.top - room.bottom
             )
-            let isHovered = capsule.contains(NSEvent.mouseLocation)
+            // Nobody can see it behind the panel, so it comes back after that.
+            let isCovered = MenuBarItem.isPanelOpen && !isExplaining
+            if state.isShown == isCovered { state.isShown = !isCovered }
+            if isCovered { end = max(end, Date().addingTimeInterval(Self.stay)) }
+            let isHovered = !isCovered && capsule.contains(NSEvent.mouseLocation)
             let hasMoved = pointer != NSEvent.mouseLocation
             pointer = NSEvent.mouseLocation
             // SwiftUI measures from the top.
             state.pointer = isHovered ? CGPoint(x: pointer.x - frame.minX, y: frame.maxY - pointer.y) : nil
             panel.ignoresMouseEvents = !isHovered
             if isHovered, hasMoved { end = max(end, Date().addingTimeInterval(Self.stay)) }
+            if let usedAt = state.usedAt { end = max(end, usedAt.addingTimeInterval(Self.stay)) }
             try? await Task.sleep(for: .milliseconds(50))
         }
     }
@@ -165,6 +205,10 @@ final class Bubble {
 final class BubbleState {
     var isShown = false
     var isPaused = false
+    /// When something on it was last pressed that doesn't close it.
+    var usedAt: Date?
+    /// Nothing is left to do here, so it leaves.
+    var isDone = false
     /// Where an arrow points at the menu bar item, from the middle.
     var arrow: CGFloat?
     /// Where the pointer is on the capsule.
@@ -228,10 +272,15 @@ struct BubbleView: View {
     }
 
     private var cornerRadius: CGFloat? {
-        message.answers?.isBelow == true ? AnswerButton.height / 2 + Self.belowInset : nil
+        if message.row != nil { return PillRow.cornerRadius }
+        return message.answers?.isBelow == true ? AnswerButton.height / 2 + Self.belowInset : nil
     }
 
-    private var content: some View {
+    @ViewBuilder private var content: some View {
+        if let row = message.row { row.environment(state) } else { text }
+    }
+
+    private var text: some View {
         let isBelow = message.answers?.isBelow == true
         let hasSmallLine = message.caption != nil || message.detail != nil
         let layout = isBelow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14)) : AnyLayout(HStackLayout(spacing: 20))
@@ -242,13 +291,13 @@ struct BubbleView: View {
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        .frame(maxWidth: 300, alignment: .leading)
+                        .frame(maxWidth: Self.nameWidth, alignment: .leading)
                 }
                 Text(message.text)
                     .font(.system(size: 20, weight: .semibold))
                     .monospacedDigit()
                     .lineLimit(1)
-                    .frame(maxWidth: 360, alignment: .leading)
+                    .frame(maxWidth: Self.nameWidth, alignment: .leading)
                 if let detail = message.detail {
                     Text(detail)
                         .font(.system(size: 13, weight: .medium))
@@ -257,14 +306,22 @@ struct BubbleView: View {
             }
             // In line with the text inside the buttons, and clear of the round corners.
             .padding(.leading, isBelow ? AnswerButton.padding : 0)
-            if let time = message.time {
-                VStack(spacing: 4) {
-                    Text(time)
-                        .font(.system(size: 17, weight: .medium))
+            if let timer = message.timer?() {
+                // At the end, as in the list.
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(timer.time)
+                        .font(.system(size: Self.timeSize, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
-                    if let progress = message.progress {
+                        .contentTransition(.numericText(countsDown: timer.progress != nil))
+                        .animation(.quick, value: timer.time)
+                        .frame(width: timer.width, alignment: .trailing)
+                    if let progress = timer.progress {
+                        let blank = RowSize.blank(around: timer.time, in: timer.width, size: Self.timeSize, weight: .medium)
                         ProgressBar(value: progress)
+                            .padding(.leading, blank.leading)
+                            .padding(.trailing, blank.trailing)
+                            .frame(width: timer.width)
                     } else {
                         Text("overtime")
                             .font(.system(size: 11))
@@ -272,6 +329,8 @@ struct BubbleView: View {
                     }
                 }
                 .fixedSize()
+                // There is empty space above the digits, but none below the bar.
+                .offset(y: timer.progress == nil ? -1 : -2.5)
             }
             if let symbol = message.symbol {
                 Image(systemName: symbol)
@@ -297,6 +356,10 @@ struct BubbleView: View {
         .padding(.top, isBelow ? 18 : hasSmallLine ? 11 : 15)
         .padding(.bottom, isBelow ? Self.belowInset : hasSmallLine ? 11 : 15)
     }
+
+    static let timeSize: CGFloat = 17
+    /// Longer names are cut off.
+    private static let nameWidth: CGFloat = 360
 
     /// The same around the buttons on three sides, so their round ends follow the corners.
     private static let belowInset: CGFloat = 14

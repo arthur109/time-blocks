@@ -3,6 +3,7 @@ import SwiftUI
 /// Sizes of the rows with a task's name and time. The panel gets as wide as the longest name
 /// needs. Names that don't fit even then continue on more lines.
 enum RowSize {
+    static let text: CGFloat = 13
     static let height: CGFloat = 35
     static let line: CGFloat = 16
     static let markWidth: CGFloat = 22
@@ -11,13 +12,18 @@ enum RowSize {
     /// The panel's and the row's own margins.
     static let margins: CGFloat = 2 * (PanelView.inset + 10)
 
+    static let roundEnd: CGFloat = 0.5
+
     private static var widths: [String: CGFloat] = [:]
     private static var lineCounts: [String: Int] = [:]
+    private static var blanks: [String: (leading: CGFloat, trailing: CGFloat)] = [:]
 
     /// The panel's width for these rows, each with a name and what it needs beside it.
-    static func panelWidth(for rows: [(title: String, trailingWidth: CGFloat)]) -> CGFloat {
+    static func panelWidth(
+        for rows: [(title: String, trailingWidth: CGFloat)], atLeast least: CGFloat = panelWidths.lowerBound
+    ) -> CGFloat {
         let widest = rows.map { nameSpace(width(of: $0.title) + 1, trailingWidth: $0.trailingWidth) }.max() ?? 0
-        return min(max(widest, panelWidths.lowerBound), panelWidths.upperBound)
+        return min(max(widest, least), panelWidths.upperBound)
     }
 
     private static func nameSpace(_ name: CGFloat, trailingWidth: CGFloat) -> CGFloat {
@@ -54,6 +60,30 @@ enum RowSize {
         return width
     }
 
+    /// The empty space before the first and after the last character, in room this wide with the
+    /// text at its end. What is lined up with a text has to leave it out. Most of it is before
+    /// a 1. After the text it is that of a zero, so a running clock doesn't make things jitter.
+    static func blank(
+        around text: String, in width: CGFloat, size: CGFloat = 13, weight: NSFont.Weight = .regular
+    ) -> (leading: CGFloat, trailing: CGFloat) {
+        let key = "\(size) \(weight.rawValue) \(width) \(text)"
+        if let known = blanks[key] { return known }
+        let font = font(size: size, weight: weight)
+        func measure(_ text: String) -> (width: CGFloat, ink: CGRect) {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+            return (CTLineGetTypographicBounds(line, nil, nil, nil), CTLineGetBoundsWithOptions(line, .useGlyphPathBounds))
+        }
+        let all = measure(text)
+        let last = measure(text.last?.isNumber == true ? "0" : String(text.suffix(1)))
+        // Round ends look shorter than they are.
+        let blank = (
+            leading: max(width - all.width + all.ink.minX - roundEnd, 0), trailing: max(last.width - last.ink.maxX - roundEnd, 0)
+        )
+        if blanks.count > 2000 { blanks = [:] }
+        blanks[key] = blank
+        return blank
+    }
+
     private static func font(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
         .monospacedDigitSystemFont(ofSize: size, weight: weight)
     }
@@ -67,31 +97,33 @@ struct Row<Mark: View, Trailing: View>: View {
     /// The most room the trailing part ever takes, so a name never wraps differently.
     let trailingWidth: CGFloat
     let panelWidth: CGFloat
+    var scale: CGFloat = 1
     @ViewBuilder let mark: Mark
     @ViewBuilder let trailing: Trailing
 
     var body: some View {
-        let markWidth = showsMark ? RowSize.markWidth : 0
+        let markWidth = showsMark ? RowSize.markWidth * scale : 0
         ZStack(alignment: .topLeading) {
             Text(title)
                 .foregroundStyle(titleStyle)
                 .lineLimit(RowSize.lines(of: title, trailingWidth: trailingWidth, panelWidth: panelWidth))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, markWidth)
-                .padding(.trailing, RowSize.markWidth - markWidth + RowSize.gap + trailingWidth)
+                .padding(.trailing, (RowSize.markWidth + RowSize.gap + trailingWidth) * scale - markWidth)
 
-            mark.frame(width: markWidth, height: RowSize.line, alignment: .leading)
+            mark.frame(width: markWidth, height: RowSize.line * scale, alignment: .leading)
 
             trailing
                 .fixedSize()
-                .frame(height: RowSize.line)
+                .frame(height: RowSize.line * scale)
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .font(.system(size: 13).monospacedDigit())
-        .padding(.horizontal, 10)
-        .padding(.vertical, (RowSize.height - RowSize.line) / 2)
+        .font(.system(size: RowSize.text * scale).monospacedDigit())
+        .padding(.horizontal, 10 * scale)
+        .padding(.vertical, (RowSize.height - RowSize.line) / 2 * scale)
         .frame(
-            height: RowSize.height(of: title, trailingWidth: trailingWidth, panelWidth: panelWidth), alignment: .top
+            height: RowSize.height(of: title, trailingWidth: trailingWidth, panelWidth: panelWidth) * scale,
+            alignment: .top
         )
         .contentShape(.rect)
     }

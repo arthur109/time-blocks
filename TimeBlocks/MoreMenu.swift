@@ -12,11 +12,12 @@ struct MoreMenu: View, Equatable {
     @Environment(Onboarding.self) private var onboarding
     @AppStorage(DevMode.key) private var isDevMode = false
     let hasTasks: Bool
-    let showHistory: () -> Void
+    /// Nil while there is nothing but signing in.
+    let showHistory: (() -> Void)?
 
     var body: some View {
         Menu {
-            if !store.history.isEmpty {
+            if let showHistory, !store.history.isEmpty {
                 Button("History", systemImage: "clock.arrow.circlepath", action: showHistory)
             }
             Button("Settings", systemImage: "gearshape") {
@@ -31,9 +32,11 @@ struct MoreMenu: View, Equatable {
                     } else {
                         Button("Stop onboarding", action: onboarding.stopTrial)
                     }
-                    ForEach(devMode.triggers) { trigger in
-                        Button(trigger.name, action: trigger.run)
-                            .disabled(trigger.needsTask && !hasTasks)
+                    if showHistory != nil {
+                        ForEach(devMode.triggers) { trigger in
+                            Button(trigger.name, action: trigger.run)
+                                .disabled(trigger.needsTask && !hasTasks)
+                        }
                     }
                 }
             }

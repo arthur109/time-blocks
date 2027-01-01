@@ -18,6 +18,7 @@ struct TaskList: View {
 
     @Environment(TaskStore.self) private var store
     @Environment(PanelRequest.self) private var request
+    @Environment(PhoneOffer.self) private var phoneOffer
     @Binding var isDragging: Bool
     let width: CGFloat
     /// Tells someone new what to do next.
@@ -27,6 +28,7 @@ struct TaskList: View {
     let add: () -> Void
     let edit: (TaskItem) -> Void
     let showHistory: () -> Void
+    let showPhone: () -> Void
     @State private var hovered: UUID?
     @State private var drag: Drag?
     /// The task that was running when the list came up. It is shown first until the list
@@ -34,14 +36,12 @@ struct TaskList: View {
     @State private var first: UUID?
     /// The task whose checkbox has the tip about completing.
     @State private var tip: UUID?
-    /// Tasks showing their check before they leave the list.
-    @State private var completing: [UUID: Task<Void, Never>] = [:]
+    @State private var completing = Completing()
 
     private static let tipKey = "hasSeenCompleteTip"
     private static let headingHeight: CGFloat = 40
     private static let doneHeight: CGFloat = 72
     private static let hintHeight: CGFloat = 72
-    private static let barHeight: CGFloat = 36
     private static let barGap: CGFloat = 6
     private static let dividerHeight: CGFloat = 1
 
@@ -52,7 +52,7 @@ struct TaskList: View {
             + (store.isDoneForToday ? doneHeight : 0)
             + (hint != nil ? hintHeight : 0)
             + (isDragging || !store.tomorrow.isEmpty ? headingHeight : 0)
-            + barGap + dividerHeight + barHeight
+            + barGap + dividerHeight + IconButton.barHeight
         return CGSize(width: width, height: height)
     }
 
@@ -116,12 +116,17 @@ struct TaskList: View {
             Divider().frame(height: Self.dividerHeight)
 
             HStack {
-                IconButton(title: "Add Task", symbol: "plus", size: 15, edge: .leading, action: add)
+                IconButton(title: "Add task", symbol: "plus", size: 15, edge: .leading, action: add)
                 Spacer()
                 MoreMenu(hasTasks: !store.isEmpty, showHistory: showHistory).equatable()
             }
+            .overlay {
+                if phoneOffer.isShown, hint == nil {
+                    PhoneOfferButton(isPanelOpen: phoneOffer.isPanelOpen, action: showPhone)
+                }
+            }
             .padding(.horizontal, 10 + PanelView.inset)
-            .frame(height: Self.barHeight)
+            .frame(height: IconButton.barHeight)
         }
         .onAppear(perform: putRunningFirst)
         .onAppear(perform: showTip)
@@ -198,12 +203,13 @@ struct TaskList: View {
                     task: task,
                     isHighlighted: isDragged || (drag == nil && hovered == task.id),
                     showsPlay: showsPlay && drag == nil,
-                    isCompleting: completing[task.id] != nil,
+                    isCompleting: completing.contains(task),
                     showsTip: tip == task.id,
                     closeTip: closeTip,
                     panelWidth: width,
-                    complete: { complete(task) }
+                    complete: { completing.toggle(task, in: store) }
                 )
+                    .rowHighlight(isDragged || (drag == nil && hovered == task.id))
                     .rowHover(task.id, hovered: $hovered)
                     .gesture(pressing(task))
                     .contextMenu {
@@ -217,24 +223,6 @@ struct TaskList: View {
         }
         .frame(height: entries.reduce(firstRowTop) { $0 + height(of: $1) }, alignment: .top)
         .coordinateSpace(.named("rows"))
-    }
-
-    /// The check pops in and stays for a moment. Then the task fades while the ones below
-    /// slide up, slower than the app's other movements so it can be enjoyed.
-    /// Clicking again before that cancels it.
-    private func complete(_ task: TaskItem) {
-        if let pending = completing[task.id] {
-            pending.cancel()
-            withAnimation(.quick) { completing[task.id] = nil }
-            return
-        }
-        let pending = Task {
-            try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled else { return }
-            withAnimation(.smooth(duration: 0.45)) { store.complete(task) }
-            completing[task.id] = nil
-        }
-        withAnimation(.spring(duration: 0.3, bounce: 0.5)) { completing[task.id] = pending }
     }
 
     /// Clicking edits and dragging moves. One gesture does both, because separate tap and
@@ -294,6 +282,64 @@ struct TaskList: View {
     }
 }
 
+/// A row of the list on its own, for a popup: larger, and as wide as its name needs.
+struct PillRow: View {
+    static let scale: CGFloat = 1.5
+    /// Round ends with a name on one line, and the same corners with more.
+    static let cornerRadius = RowSize.height * scale / 2
+
+    let task: TaskItem
+    let store: TaskStore
+    let edit: (TaskItem) -> Void
+    private let panelWidth: CGFloat
+    private let height: CGFloat
+    @Environment(BubbleState.self) private var state
+    @State private var completing = Completing()
+
+    init(task: TaskItem, store: TaskStore, edit: @escaping (TaskItem) -> Void) {
+        self.task = task
+        self.store = store
+        self.edit = edit
+        // Measured once, as the popup keeps its size.
+        panelWidth = RowSize.panelWidth(for: [(task.title, TaskRow.trailingWidth(of: task, in: store))], atLeast: 0)
+        height = TaskRow.height(of: task, in: store, panelWidth: panelWidth)
+    }
+
+    var body: some View {
+        let task = store.current(task)
+        let isThere = (store.today + store.tomorrow).contains { $0.id == task.id }
+        let width = panelWidth - 2 * PanelView.inset
+        TaskRow(
+            task: task,
+            isHighlighted: state.pointer != nil,
+            showsPlay: false,
+            // Keeps its check while it leaves.
+            isCompleting: completing.contains(task) || task.completedAt != nil,
+            showsTip: false,
+            closeTip: {},
+            panelWidth: panelWidth,
+            pointer: state.pointer,
+            scale: Self.scale,
+            complete: {
+                state.usedAt = Date()
+                completing.toggle(task, in: store)
+            }
+        )
+        .onTapGesture {
+            state.isDone = true
+            edit(task)
+        }
+        .contextMenu {
+            TaskMenu(task: task, canReset: store.progress(of: task) > 0, store: store).equatable()
+        }
+        .accessibilityAction(named: "Edit") { edit(task) }
+        .environment(store)
+        .frame(width: width * Self.scale, height: height * Self.scale)
+        .onChange(of: store.isRunning(task)) { state.usedAt = Date() }
+        .onChange(of: isThere) { if !isThere { state.isDone = true } }
+    }
+}
+
 /// While dragging, an arrow and a line make clear that everything below is for tomorrow.
 private struct TomorrowHeading: View {
     let showsLine: Bool
@@ -329,7 +375,7 @@ private struct TomorrowHeading: View {
 /// all the time spent. Hovering slides the name over for the checkbox, and turns the time
 /// into a button: blue to start the task, clear to pause it. The started task keeps its
 /// symbol, and shows its progress under the time, as in the menu bar.
-private struct TaskRow: View {
+struct TaskRow: View {
     @Environment(TaskStore.self) private var store
     let task: TaskItem
     let isHighlighted: Bool
@@ -338,13 +384,20 @@ private struct TaskRow: View {
     let showsTip: Bool
     let closeTip: () -> Void
     let panelWidth: CGFloat
+    /// Where the pointer is, for a window without focus, which isn't told about hovering.
+    var pointer: CGPoint?
+    /// Everything is drawn this much larger. Scaling the finished row would make it soft.
+    var scale: CGFloat = 1
     let complete: () -> Void
-    @State private var isOnPill = false
+    @State private var isHoveringPill = false
+    @State private var pillFrame = CGRect.zero
+
+    private var isOnPill: Bool { isHoveringPill || pointer.map(pillFrame.contains) == true }
 
     private var isActive: Bool { store.active?.id == task.id }
     private var isOvertime: Bool { store.remaining(of: task) < 0 }
     private var showsBar: Bool { isActive && !isOvertime && !isCompleting }
-    private var pillHeight: CGFloat { isOvertime ? Self.tallPillHeight : Self.pillHeight }
+    private var pillHeight: CGFloat { (isOvertime ? Self.tallPillHeight : Self.pillHeight) * scale }
     private var isPill: Bool { (isHighlighted || (showsPlay && !store.isRunning(task))) && !isCompleting }
 
     var body: some View {
@@ -355,9 +408,10 @@ private struct TaskRow: View {
             titleStyle: isCompleting ? .secondary : .primary,
             showsMark: showsCheckbox,
             trailingWidth: Self.trailingWidth(of: task, in: store),
-            panelWidth: panelWidth
+            panelWidth: panelWidth,
+            scale: scale
         ) {
-            Checkbox(isChecked: isCompleting, action: complete)
+            Checkbox(isChecked: isCompleting, scale: scale, action: complete)
                 .scaleEffect(showsCheckbox ? 1 : 0.5)
                 .opacity(showsCheckbox ? 1 : 0)
                 .allowsHitTesting(showsCheckbox)
@@ -366,7 +420,6 @@ private struct TaskRow: View {
             timeButton
         }
         .animation(.quick, value: showsCheckbox)
-        .rowHighlight(isHighlighted)
     }
 
     private var timeButton: some View {
@@ -381,24 +434,29 @@ private struct TaskRow: View {
             HStack(spacing: 0) {
                 time
                 Image(systemName: running ? "pause.fill" : "play.fill")
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.system(size: 10 * scale, weight: .medium))
                     .staysItself(value: isHighlighted)
-                    .frame(width: showsSymbol ? Self.symbolWidth : 0, alignment: .trailing)
+                    .frame(width: showsSymbol ? Self.symbolWidth * scale : 0, alignment: .trailing)
                     .opacity(showsSymbol ? 1 : 0)
             }
             // Makes room for the bar along the bottom of the pill.
-            .offset(y: isPill && showsBar ? -1 : 0)
-            .padding(.leading, isPill ? Self.pillPadding : 0)
+            .offset(y: isPill && showsBar ? -scale : 0)
+            .padding(.leading, isPill ? Self.pillPadding * scale : 0)
             .padding(.trailing, isPill ? pillTrailing : 0)
-            .frame(height: isPill ? pillHeight : RowSize.line)
+            .frame(height: isPill ? pillHeight : RowSize.line * scale)
             .overlay(alignment: .bottomLeading) {
                 if showsBar {
-                    ProgressBar(value: store.progress(of: task))
-                        .staysItself(value: isHighlighted)
-                        .modifier(Width(isPill
-                            ? Self.timeWidth(of: task, in: store) + Self.symbolWidth + Self.pillPadding + pillTrailing
-                            : Self.timeWidth(of: task, in: store)))
-                        .offset(y: isPill ? 0 : ProgressBar.height)
+                    let time = timeWidth
+                    let blank = RowSize.blank(around: store.timeText(of: task), in: time, size: RowSize.text * scale)
+                    StretchingBar(
+                        value: store.progress(of: task), isHighlighted: isHighlighted,
+                        width: isPill
+                            ? time + (Self.symbolWidth + Self.pillPadding) * scale + pillTrailing
+                            : time - blank.leading - blank.trailing,
+                        hiddenEnd: isPill ? Self.hiddenEnd * scale : 0,
+                        height: ProgressBar.height * scale
+                    )
+                        .offset(x: isPill ? 0 : blank.leading, y: isPill ? 0 : ProgressBar.height * scale)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                         .clipShape(PillClip(isPill: isPill))
                         .transition(.opacity)
@@ -417,10 +475,11 @@ private struct TaskRow: View {
         .buttonStyle(.plain)
         // As in a menu, everything on the highlighted row stands out.
         .foregroundStyle(isPill && !running ? AnyShapeStyle(.white) : isHighlighted ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-        .onHover { isOnPill = $0 }
+        .onHover { isHoveringPill = $0 }
+        .onGeometryChange(for: CGRect.self) { [pointer] in pointer == nil ? .zero : $0.frame(in: .global) } action: { pillFrame = $0 }
         .allowsHitTesting(showsSymbol)
         // The same space around the pill on three sides.
-        .padding(.trailing, isPill ? -Self.overhang(of: pillHeight) : 0)
+        .padding(.trailing, isPill ? -Self.overhang(of: pillHeight / scale) * scale : 0)
         .opacity(isCompleting ? 0 : 1)
         .accessibilityLabel(running ? "Pause" : "Start")
         .animation(.quick, value: isPill)
@@ -430,8 +489,10 @@ private struct TaskRow: View {
     /// The point of the symbol leaves some space of its own. A taller pill reaches further,
     /// which keeps the symbols in line.
     private var pillTrailing: CGFloat {
-        Self.pillPadding - 1 + Self.overhang(of: pillHeight) - Self.overhang(of: Self.pillHeight)
+        (Self.pillPadding - 1 + Self.overhang(of: pillHeight / scale) - Self.overhang(of: Self.pillHeight)) * scale
     }
+
+    private var timeWidth: CGFloat { Self.timeWidth(of: task, in: store, scale: scale) }
 
     private var time: some View {
         let left = store.remaining(of: task)
@@ -439,17 +500,17 @@ private struct TaskRow: View {
             .contentTransition(.numericText(countsDown: left >= 0))
             .animation(.quick, value: left)
             .staysItself(value: isHighlighted)
-            .frame(width: Self.timeWidth(of: task, in: store), alignment: .trailing)
+            .frame(width: timeWidth, alignment: .trailing)
             // Two lines of text sit higher than a line over a bar.
-            .offset(y: isOvertime ? (isPill ? -5.25 : -5) : 0)
+            .offset(y: isOvertime ? (isPill ? -5.25 : -5) * scale : 0)
             .overlay(alignment: .bottomTrailing) {
                 if isOvertime {
                     Text("overtime")
-                        .font(.system(size: Self.overtimeSize))
+                        .font(.system(size: Self.overtimeSize * scale))
                         .fixedSize()
                         .staysItself(value: isHighlighted)
                         // Closer in the pill, for even space above and below.
-                        .offset(y: isPill ? 2.5 : 6)
+                        .offset(y: (isPill ? 2.5 : 6) * scale)
                         .transition(.opacity)
                 }
             }
@@ -459,16 +520,18 @@ private struct TaskRow: View {
     private static let overtimeSize: CGFloat = 9
     private static let pillHeight: CGFloat = 22
     private static let pillPadding: CGFloat = 10
+    /// What the round end of the pill takes off the bar, halfway up the bar.
+    private static let hiddenEnd: CGFloat = 5.5
     /// With "overtime" under the time.
     private static let tallPillHeight: CGFloat = 28
 
     /// How far a pill reaches into the row's margin, to have the same space on three sides.
     private static func overhang(of pillHeight: CGFloat) -> CGFloat { 10 - (RowSize.height - pillHeight) / 2 }
 
-    private static func timeWidth(of task: TaskItem, in store: TaskStore) -> CGFloat {
-        let width = RowSize.width(of: store.timeText(of: task))
+    private static func timeWidth(of task: TaskItem, in store: TaskStore, scale: CGFloat = 1) -> CGFloat {
+        let width = RowSize.width(of: store.timeText(of: task), size: RowSize.text * scale)
         return store.remaining(of: task) < 0
-            ? max(width, RowSize.width(of: "overtime", size: overtimeSize)) : width
+            ? max(width, RowSize.width(of: "overtime", size: overtimeSize * scale)) : width
     }
 
     /// Room for the pill, and for the time with and without seconds, so that hovering, starting
@@ -497,13 +560,22 @@ private nonisolated struct PillClip: Shape {
     }
 }
 
-/// A width that stretches, also around a view that doesn't animate by itself.
-private struct Width: ViewModifier, Animatable {
-    var animatableData: CGFloat
+/// The bar at a width that stretches, which it doesn't do by itself when it keeps its color.
+private struct StretchingBar: View, Animatable {
+    let value: Double
+    let isHighlighted: Bool
+    var width: CGFloat
+    var hiddenEnd: CGFloat
+    let height: CGFloat
 
-    init(_ width: CGFloat) { animatableData = width }
+    nonisolated var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(width, hiddenEnd) }
+        set { (width, hiddenEnd) = (newValue.first, newValue.second) }
+    }
 
-    func body(content: Content) -> some View { content.frame(width: animatableData) }
+    var body: some View {
+        ProgressBar(value: value, hiddenEnd: hiddenEnd, height: height).staysItself(value: isHighlighted).frame(width: width)
+    }
 }
 
 private extension View {
@@ -516,7 +588,7 @@ private extension View {
 
 /// A menu that changes while it is open closes its submenus and forgets what is highlighted,
 /// so this one ignores the running clock.
-private struct TaskMenu: View, Equatable {
+struct TaskMenu: View, Equatable {
     let task: TaskItem
     let canReset: Bool
     let store: TaskStore
@@ -540,6 +612,7 @@ private struct TaskMenu: View, Equatable {
 
 private struct Checkbox: View {
     let isChecked: Bool
+    let scale: CGFloat
     let action: () -> Void
 
     var body: some View {
@@ -555,8 +628,8 @@ private struct Checkbox: View {
                     Image(systemName: "app")
                 }
             }
-            .font(.system(size: 14))
-            .frame(width: 14, height: 16)
+            .font(.system(size: 14 * scale))
+            .frame(width: 14 * scale, height: 16 * scale)
             // Easier to hit than it looks.
             .padding(8)
             .contentShape(.rect)

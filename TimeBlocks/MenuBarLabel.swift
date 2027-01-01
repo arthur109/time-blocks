@@ -4,10 +4,13 @@ import SwiftUI
 struct MenuBarLabel: View {
     let store: TaskStore
     let onboarding: Onboarding
+    let sync: Sync
 
     var body: some View {
         let store = onboarding.trial ?? store
-        if let task = store.active {
+        if onboarding.trial == nil, sync.needsSignIn {
+            name
+        } else if let task = store.active {
             let progress = store.progress(of: task)
             let paused = !store.isRunning(task)
             let isOvertime = store.remaining(of: task) < 0
@@ -21,9 +24,12 @@ struct MenuBarLabel: View {
             Image(nsImage: MenuBarImage.next(title: task.title))
                 .accessibilityLabel("Next, \(task.title)")
         } else {
-            Image(systemName: "square.stack")
-                .accessibilityLabel("Time Blocks")
+            name
         }
+    }
+
+    private var name: some View {
+        Image(nsImage: MenuBarImage.name).accessibilityLabel("Time Blocks")
     }
 }
 
@@ -34,6 +40,20 @@ enum MenuBarImage {
     private static let smallFont = NSFont.systemFont(ofSize: 8.5, weight: .medium)
     private static let maxTitleWidth: CGFloat = 160
     private static let barHeight: CGFloat = 3
+
+    /// The app's name as in its icon: one word over the other, in line at the left edge. Neither
+    /// has letters that go below the line.
+    static let name: NSImage = {
+        let font = NSFont.systemFont(ofSize: 10, weight: .semibold)
+        let (time, blocks) = (text("Time", font: font), text("Blocks", font: font))
+        let drop: CGFloat = 10
+        let size = NSSize(width: ceil(blocks.size().width), height: drop + ceil(font.capHeight) + 1)
+        return image(size: size) { _ in
+            // The T has less space before it than the B.
+            time.draw(at: NSPoint(x: 0.1, y: font.descender + drop))
+            blocks.draw(at: NSPoint(x: 0, y: font.descender))
+        }
+    }()
 
     /// The name under a small "next", which mirrors the "overtime" under the active one.
     static func next(title: String) -> NSImage {
@@ -82,13 +102,19 @@ enum MenuBarImage {
             title.draw(in: NSRect(origin: NSPoint(x: start + pauseWidth, y: lineBottom), size: titleSize))
 
             if let progress {
-                let track = NSRect(x: 0, y: 0, width: bounds.width, height: barHeight)
+                // As wide as what is seen of the name, unless that is very short or cut off.
+                let ink = title.size().width > maxTitleWidth || lineWidth < bounds.width
+                    ? nil : CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(title), .useGlyphPathBounds)
+                let left = paused ? 0 : max((ink?.minX ?? 0) - RowSize.roundEnd, 0)
+                let right = ink.map { min(pauseWidth + $0.maxX + RowSize.roundEnd, bounds.width) } ?? bounds.width
+                let track = NSRect(x: left, y: 0, width: right - left, height: barHeight)
                 let capsule = NSBezierPath(roundedRect: track, xRadius: barHeight / 2, yRadius: barHeight / 2)
                 NSColor.black.withAlphaComponent(0.25).setFill()
                 capsule.fill()
                 capsule.addClip()
                 NSColor.black.setFill()
-                NSRect(x: 0, y: 0, width: bounds.width * progress, height: barHeight).fill()
+                let filled = ProgressBar.filled(progress, of: track.width, height: barHeight)
+                NSRect(x: track.minX, y: 0, width: filled, height: barHeight).fill()
             } else {
                 // Its baseline is at the bottom, because it has no letters that go below.
                 overtime.draw(at: NSPoint(x: (bounds.width - overtimeWidth) / 2, y: smallFont.descender + 0.5))

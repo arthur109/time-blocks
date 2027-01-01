@@ -38,6 +38,8 @@ struct SettingsView: View {
 
             Toggle("Dev mode", isOn: $isDevMode)
 
+            AccountSettings()
+
             LabeledContent("Version \(Updater.version)") {
                 Button(updateTitle) { Task { await updater.update(isManual: true) } }
                     .disabled(updater.status == .checking || updater.status == .updating)

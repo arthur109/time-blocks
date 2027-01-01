@@ -28,7 +28,7 @@ print "Building, signing and notarizing $version. This takes a few minutes."
 DRY_RUN=1 ./release.sh "$version"
 
 # release.sh also builds without a certificate, but that must not reach anyone by itself.
-app="build/release/dmg/Time Blocks.app"
+app="build/Build/Products/Release/Time Blocks.app"
 [[ "$(defaults read "$PWD/$app/Contents/Info" CFBundleShortVersionString)" == "$version" ]]
 if ! xcrun stapler validate -q "$app" || ! xcrun stapler validate -q build/release/Time-Blocks.dmg; then
   print -u2 "The app isn't signed and notarized."

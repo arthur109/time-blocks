@@ -16,4 +16,6 @@ nonisolated struct TaskEvent: Codable, Equatable {
     let date: Date
     /// The planned time from here on, for `created` and `planned`.
     var minutes: Int?
+    /// The device it happened on, for `started` and `resumed`.
+    var device: String?
 }

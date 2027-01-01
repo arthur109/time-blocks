@@ -1,7 +1,7 @@
 import Foundation
 
 /// Asks once a day for a plan, some time after the person started using the Mac, unless
-/// they added a task by then.
+/// there is one by then.
 final class DayPlan {
     private static let delay: TimeInterval = 10 * 60
     /// Working past midnight still belongs to the day before.
@@ -43,7 +43,15 @@ final class DayPlan {
         }
         if let asked = defaults.object(forKey: Self.askedKey) as? Date, isSameDay(asked, now) { return }
         guard now.timeIntervalSince(started) >= Self.delay, !store.hasAdded(since: started) else { return }
-        if ask() { defaults.set(now, forKey: Self.askedKey) }
+        if hasPlan(on: now) || ask() { defaults.set(now, forKey: Self.askedKey) }
+    }
+
+    /// Working on something already, or today's tasks were put there the evening before. What is
+    /// left over from earlier days isn't a plan for this one.
+    private func hasPlan(on now: Date) -> Bool {
+        store.running != nil || store.state.tasks.contains {
+            $0.archivedAt == nil && $0.day.calendarDay == now.calendarDay
+        }
     }
 
     private func isSameDay(_ a: Date, _ b: Date) -> Bool {

@@ -12,7 +12,6 @@ struct HistoryView: View {
     @State private var hovered: Date?
     @State private var hoveredTask: UUID?
 
-    private static let barHeight: CGFloat = 32
     private static let headingHeight: CGFloat = 28
     private static let dayGap: CGFloat = 12
     private static let gridGap: CGFloat = 10
@@ -24,7 +23,7 @@ struct HistoryView: View {
         let rows = tasks.reduce(0) {
             $0 + RowSize.height(of: $1.title, trailingWidth: HistoryRow.trailingWidth(of: $1), panelWidth: width)
         }
-        let height = barHeight + (showsGraph ? HistoryGrid.height + gridGap : 0) + rows
+        let height = IconButton.barHeight + (showsGraph ? HistoryGrid.height + gridGap : 0) + rows
             + CGFloat(days.count) * headingHeight + CGFloat(max(days.count - 1, 0)) * dayGap
             + CGFloat(days.count { $0.emptyDays > 0 }) * emptyDaysHeight + PanelView.inset
         return CGSize(width: width, height: height)
@@ -52,7 +51,7 @@ struct HistoryView: View {
                 }
             }
             .padding(.horizontal, 10)
-            .frame(height: Self.barHeight)
+            .frame(height: IconButton.barHeight)
 
             ScrollViewReader { scroller in
                 if showsGraph {
@@ -126,20 +125,6 @@ struct HistoryView: View {
         }
         .scrollIndicators(.never)
         .scrollBounceBehavior(.basedOnSize)
-    }
-}
-
-extension HistoryDay {
-    static func name(of day: Date, exact: Bool = false) -> String {
-        let calendar = Calendar.current
-        if !exact {
-            if calendar.isDateInToday(day) { return "Today" }
-            if calendar.isDateInYesterday(day) { return "Yesterday" }
-        }
-        let format = Date.FormatStyle.dateTime.weekday(.abbreviated).month(.abbreviated).day()
-        return day.formatted(
-            calendar.isDate(day, equalTo: .now, toGranularity: .year) ? format : format.year()
-        )
     }
 }
 
