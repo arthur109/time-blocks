@@ -70,7 +70,38 @@ final class Bubble {
 
     private var isExplaining = false
 
-    /// Showing something, or waiting to.
+    /// A question that stays until it is answered or there is nothing left to ask. Anything else
+    /// comes up in its place, and then it is back.
+    private struct Lasting {
+        let message: () -> BubbleMessage
+        let isOver: () -> Bool
+        /// Nil when nothing was left to ask.
+        let onEnd: (Bool?) -> Void
+    }
+
+    private var lasting: Lasting?
+    /// That is what is up, if anything is.
+    private var isLastingUp = false
+
+    func keepAsking(_ message: @escaping () -> BubbleMessage, isOver: @escaping () -> Bool, onEnd: @escaping (Bool?) -> Void) {
+        endLasting(nil)
+        lasting = Lasting(message: message, isOver: isOver, onEnd: onEnd)
+        if !isBusy { showLasting() }
+    }
+
+    private func endLasting(_ answer: Bool?) {
+        let ended = lasting
+        lasting = nil
+        ended?.onEnd(answer)
+    }
+
+    private func showLasting() {
+        guard let lasting else { return }
+        if lasting.isOver() { return endLasting(nil) }
+        show(lasting.message, onAnswer: { _ in }, onIgnore: nil, isLasting: true)
+    }
+
+    /// Showing something that leaves by itself, or waiting to.
     private(set) var isBusy = false
     /// What that is can be answered.
     private var isAsking = false
@@ -96,13 +127,26 @@ final class Bubble {
 
     /// The message is made when it appears, so times in it are right.
     func show(_ message: @escaping () -> BubbleMessage, onAnswer: ((Bool) -> Void)?, onIgnore: (() -> Void)?) {
+        show(message, onAnswer: onAnswer, onIgnore: onIgnore, isLasting: false)
+    }
+
+    private func show(
+        _ message: @escaping () -> BubbleMessage, onAnswer: ((Bool) -> Void)?, onIgnore: (() -> Void)?, isLasting: Bool
+    ) {
         guard !isExplaining else { return onIgnore?() ?? () }
         showing?.cancel()
         panel?.orderOut(nil)
-        isBusy = true
+        isBusy = !isLasting
         isAsking = onAnswer != nil
+        isLastingUp = isLasting
         showing = Task {
-            defer { if !Task.isCancelled { isBusy = false } }
+            defer {
+                if !Task.isCancelled {
+                    isBusy = false
+                    // It was dropped before it came up.
+                    if !isLasting { showLasting() }
+                }
+            }
             let reached = Date()
             await leaving?.value
             guard !Task.isCancelled else { return }
@@ -110,6 +154,7 @@ final class Bubble {
                 try? await Task.sleep(for: .milliseconds(200))
                 guard !Task.isCancelled else { return }
             }
+            if isLasting, lasting?.isOver() != false { return endLasting(nil) }
             guard onAnswer != nil || reached.timeIntervalSinceNow > -Self.patience else { return }
             let state = BubbleState()
             let message = message()
@@ -121,18 +166,29 @@ final class Bubble {
             if onAnswer == nil {
                 try? await Task.sleep(for: .seconds(Self.stay))
             } else {
-                await waitForAnswer(panel, state, until: message.isExplanation ? .distantFuture : Date() + Self.stay)
+                await waitForAnswer(
+                    panel, state, until: message.isExplanation || isLasting ? .distantFuture : Date() + Self.stay,
+                    isOver: { isLasting && self.lasting?.isOver() == true }
+                )
             }
             guard !Task.isCancelled else { return }
             onIgnore?()
-            hide()
+            if isLasting { endLasting(nil) }
+            leave()
         }
     }
 
+    /// Takes back what no longer makes sense. A question that stays knows that by itself.
     func hide() {
+        if !isLastingUp { leave() }
+    }
+
+    private func leave() {
         guard !isExplaining else { return }
         showing?.cancel()
         isBusy = false
+        isLastingUp = false
+        defer { showLasting() }
         guard let panel, let state else { return }
         self.panel = nil
         self.state = nil
@@ -151,16 +207,24 @@ final class Bubble {
         state.isPaused = true
         showing = Task {
             try? await Task.sleep(for: .seconds(Self.pausedStay))
-            if !Task.isCancelled { hide() }
+            if !Task.isCancelled { leave() }
         }
     }
 
     /// Only the capsule takes clicks, not the empty space around it. Moving over it keeps
     /// it there, but a pointer that happens to be left in that spot does not.
-    private func waitForAnswer(_ panel: NSPanel, _ state: BubbleState, until end: Date) async {
+    private func waitForAnswer(
+        _ panel: NSPanel, _ state: BubbleState, until end: Date, isOver: () -> Bool
+    ) async {
         var end = end
         var pointer = NSEvent.mouseLocation
-        while Date() < end, !state.isDone, !Task.isCancelled {
+        var screen = MenuBarItem.window?.screen?.frame
+        while Date() < end, !state.isDone, !isOver(), !Task.isCancelled {
+            // The displays may change while it stays.
+            if let now = MenuBarItem.window?.screen?.frame, now != screen {
+                screen = now
+                place(panel, state)
+            }
             let room = BubbleView.room
             let frame = panel.frame
             let capsule = NSRect(
@@ -175,8 +239,9 @@ final class Bubble {
             let hasMoved = pointer != NSEvent.mouseLocation
             pointer = NSEvent.mouseLocation
             // SwiftUI measures from the top.
-            state.pointer = isHovered ? CGPoint(x: pointer.x - frame.minX, y: frame.maxY - pointer.y) : nil
-            panel.ignoresMouseEvents = !isHovered
+            let spot = isHovered ? CGPoint(x: pointer.x - frame.minX, y: frame.maxY - pointer.y) : nil
+            if state.pointer != spot { state.pointer = spot }
+            if panel.ignoresMouseEvents == isHovered { panel.ignoresMouseEvents = !isHovered }
             if isHovered, hasMoved { end = max(end, Date().addingTimeInterval(Self.stay)) }
             if let usedAt = state.usedAt { end = max(end, usedAt.addingTimeInterval(Self.stay)) }
             try? await Task.sleep(for: .milliseconds(50))
@@ -184,20 +249,28 @@ final class Bubble {
     }
 
     private func present(_ message: BubbleMessage, _ state: BubbleState, onAnswer: ((Bool) -> Void)?) -> NSPanel? {
-        guard let window = MenuBarItem.window, let screen = window.screen else { return nil }
+        guard MenuBarItem.window?.screen != nil else { return nil }
         let panel = FloatingPanel(level: .statusBar, content: BubbleView(message: message, state: state) { [weak self] answer in
             self?.isExplaining = false
-            if message.pausesOnNo, !answer { self?.showPaused() } else { self?.hide() }
+            // Or it would come back.
+            if self?.isLastingUp == true { self?.endLasting(answer) }
+            if message.pausesOnNo, !answer { self?.showPaused() } else { self?.leave() }
             onAnswer?(answer)
         })
-        let size = panel.frame.size
-        let x = min(max(window.frame.midX - size.width / 2, screen.frame.minX), screen.frame.maxX - size.width)
-        state.arrow = message.isExplanation ? window.frame.midX - x - size.width / 2 : nil
-        panel.setFrameOrigin(NSPoint(x: x, y: window.frame.minY - size.height))
+        state.hasArrow = message.isExplanation
+        place(panel, state)
         panel.orderFrontRegardless()
         self.panel = panel
         self.state = state
         return panel
+    }
+
+    private func place(_ panel: NSPanel, _ state: BubbleState) {
+        guard let window = MenuBarItem.window, let screen = window.screen else { return }
+        let size = panel.frame.size
+        let x = min(max(window.frame.midX - size.width / 2, screen.frame.minX), screen.frame.maxX - size.width)
+        state.arrow = state.hasArrow ? window.frame.midX - x - size.width / 2 : nil
+        panel.setFrameOrigin(NSPoint(x: x, y: window.frame.minY - size.height))
     }
 }
 
@@ -209,6 +282,7 @@ final class BubbleState {
     var usedAt: Date?
     /// Nothing is left to do here, so it leaves.
     var isDone = false
+    var hasArrow = false
     /// Where an arrow points at the menu bar item, from the middle.
     var arrow: CGFloat?
     /// Where the pointer is on the capsule.

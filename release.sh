@@ -21,6 +21,9 @@ rm -rf "$out" && mkdir -p "$out"
 # With a Developer ID certificate the app opens on any Mac without a warning.
 identity=$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)
 if [[ -n "$identity" ]]; then
+  # What is inside comes first, as the app's signature covers it.
+  codesign --force --options runtime --timestamp --identifier com.arthur109.timeblocks.command \
+    --sign "$identity" "$app/Contents/Helpers/timeblocks"
   codesign --force --options runtime --timestamp --sign "$identity" "$app"
   ditto -c -k --keepParent "$app" "$out/notarize.zip"
   xcrun notarytool submit "$out/notarize.zip" --keychain-profile time-blocks --wait

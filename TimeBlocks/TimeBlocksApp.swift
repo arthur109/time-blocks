@@ -27,6 +27,7 @@ struct TimeBlocksApp: App {
         if #available(macOS 27.0, *) {
             let screenWatcher = ScreenWatcher(
                 store: store, ask: { bubble.ask($0, yes: $1, no: $2, onIgnore: $3) },
+                askIfStillWorking: { bubble.askIfStillWorking(on: $0, in: store, isOver: $1, onEnd: $2) },
                 // Nor while another popup is up, such as the one that time is up.
                 isPresent: { !sync.needsSignIn && !bubble.isBusy && ScreenWatcher.systemIsPresent() },
                 isAtMac: { !bubble.isBusy && ScreenWatcher.systemIsAtMac() }
@@ -90,6 +91,10 @@ struct TimeBlocksApp: App {
         _store = State(initialValue: store)
         _sync = State(initialValue: sync)
         _updater = State(initialValue: Updater { store.prepareForRestart() })
+        // For the command that terminals and agents use.
+        let commands = CommandRunner(store: store, needsSignIn: { sync.needsSignIn })
+        CommandServer.start(at: CommandSocket.url(bundleID: Bundle.main.bundleIdentifier ?? "")) { await commands.run($0) }
+        CommandInstaller.start()
     }
 
     var body: some Scene {

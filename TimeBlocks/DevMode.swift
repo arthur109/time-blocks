@@ -77,7 +77,7 @@ final class DevMode {
         }
         addForTask("Still working") { task in
             if store.running == nil { store.start(task) }
-            bubble.ask(.stillWorking(on: task.title), no: { store.stop(task, at: Date()) })
+            bubble.askIfStillWorking(on: task, in: store) { if $0 == false { store.stop(task, at: Date()) } }
         }
         addForTask("Working on this") { task in
             store.pause()

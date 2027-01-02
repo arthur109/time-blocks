@@ -9,6 +9,9 @@ final class ScreenWatcher {
         _ question: Bubble.Question,
         _ yes: @escaping () -> Void, _ no: @escaping () -> Void, _ onIgnore: @escaping () -> Void
     ) -> Void
+    typealias AskIfStillWorking = (
+        _ task: TaskItem, _ isOver: @escaping () -> Bool, _ onEnd: @escaping (_ answer: Bool?) -> Void
+    ) -> Void
 
     private enum Finding {
         case onTask
@@ -30,12 +33,12 @@ final class ScreenWatcher {
     private static let pause: TimeInterval = 20
     /// Without input for this long, the person may not be at the Mac.
     private static let presence: TimeInterval = 2 * 60
-    private static let ignoredFor: TimeInterval = 15 * 60
     /// How long a task runs before the first question about seeing the screen.
     private static let usefulAfter: TimeInterval = 5 * 60
 
     private let store: TaskStore
     private let ask: Ask
+    private let askIfStillWorking: AskIfStillWorking
     private let look: () async -> Look?
     private let isPresent: () -> Bool
     private let isAtMac: () -> Bool
@@ -57,6 +60,8 @@ final class ScreenWatcher {
     private var away: [Look] = []
     private var putOff = 0.0
     private var backSince: Date?
+    /// The question is up, until the person answers or is back on the task.
+    private var isAsking = false
     /// Windows the person said are part of the running task, until it stops.
     private var confirmed: Set<String> = []
     /// No questions until then.
@@ -69,7 +74,7 @@ final class ScreenWatcher {
     private var declined: [String: Date] = [:]
 
     init(
-        store: TaskStore, ask: @escaping Ask,
+        store: TaskStore, ask: @escaping Ask, askIfStillWorking: @escaping AskIfStillWorking,
         look: @escaping () async -> Look? = ScreenReader.look,
         isPresent: (() -> Bool)? = nil,
         now: @escaping () -> Date = { Date() },
@@ -77,6 +82,7 @@ final class ScreenWatcher {
     ) {
         self.store = store
         self.ask = ask
+        self.askIfStillWorking = askIfStillWorking
         self.look = look
         self.isPresent = isPresent ?? Self.systemIsPresent
         self.now = now
@@ -238,6 +244,7 @@ final class ScreenWatcher {
         }
         note(look, in: &away, limit: 6)
         backSince = nil
+        guard !isAsking else { return Self.interval }
         let since = strayedSince ?? time
         strayedSince = since
         unsure += 1
@@ -254,15 +261,24 @@ final class ScreenWatcher {
         guard store.running?.id == task.id, canLook else { return Self.interval }
         settle()
         quietUntil = now().addingTimeInterval(Self.interval)
-        ask(
-            .stillWorking(on: task.title),
-            { [weak self] in self?.confirm(look, for: task) },
-            { [store] in store.stop(task, at: since) },
-            { [weak self] in
-                guard let self else { return }
-                self.quietUntil = self.now().addingTimeInterval(Self.ignoredFor)
+        isAsking = true
+        // Still away, for when they come back.
+        strayedSince = since
+        away = [look]
+        askIfStillWorking(task, { [weak self] in
+            guard let self, isAsking else { return true }
+            // Nothing stops a task here that was started on another device, when the person leaves.
+            return store.isStartedElsewhere && TaskStore.systemSecondsSinceInput() > TaskStore.idleLimit
+        }, { [weak self] answer in
+            guard let self else { return }
+            switch answer {
+            // What they are in now, which may not be what led to the question.
+            case true?: confirm(away.last ?? look, for: task)
+            case false?: store.stop(task, at: since)
+            case nil: break
             }
-        )
+            settle()
+        })
         return Self.interval
     }
 
@@ -289,6 +305,7 @@ final class ScreenWatcher {
         backSince = nil
         strayedSince = nil
         candidateID = nil
+        isAsking = false
     }
 
     private func confirm(_ look: Look, for task: TaskItem) {

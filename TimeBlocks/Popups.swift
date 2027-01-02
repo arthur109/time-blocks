@@ -3,14 +3,11 @@ import Foundation
 /// Every popup, once: what it says and shows. What the answers do is up to whoever shows it.
 extension Bubble {
     enum Question {
-        case stillWorking(on: String)
         case workingOn(String)
         case seeScreen
 
         var message: BubbleMessage {
             switch self {
-            case .stillWorking(let title):
-                BubbleMessage(caption: title, text: "Still working on this?", answers: .init(), pausesOnNo: true)
             case .workingOn(let title):
                 BubbleMessage(caption: title, text: "Working on this?", answers: .init())
             case .seeScreen:
@@ -27,6 +24,19 @@ extension Bubble {
         yes: @escaping () -> Void = {}, no: @escaping () -> Void = {}, onIgnore: @escaping () -> Void = {}
     ) {
         show({ question.message }, onAnswer: { $0 ? yes() : no() }, onIgnore: onIgnore)
+    }
+
+    /// Stays until there is an answer, or the task is no longer running.
+    func askIfStillWorking(
+        on task: TaskItem, in store: TaskStore,
+        isOver: @escaping () -> Bool = { false }, onEnd: @escaping (_ answer: Bool?) -> Void
+    ) {
+        keepAsking({
+            BubbleMessage(
+                caption: store.current(task).title, text: "Still working on this?",
+                timer: BubbleMessage.Timer.untilStopped(task, in: store), answers: .init(), pausesOnNo: true
+            )
+        }, isOver: { isOver() || !store.isRunning(task) }, onEnd: onEnd)
     }
 
     func askForPlan(add: @escaping () -> Void) {
@@ -108,6 +118,15 @@ extension Bubble {
 }
 
 private extension BubbleMessage.Timer {
+    /// Stays at the last moment once the task stops, as No also takes time off while this leaves.
+    static func untilStopped(_ task: TaskItem, in store: TaskStore) -> () -> Self {
+        var last = Self(of: task, in: store)
+        return {
+            if store.isRunning(task) { last = .init(of: task, in: store) }
+            return last
+        }
+    }
+
     init(of task: TaskItem, in store: TaskStore) {
         let task = store.current(task)
         let isOvertime = store.remaining(of: task) < 0

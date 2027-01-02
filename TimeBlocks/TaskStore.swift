@@ -423,7 +423,7 @@ final class TaskStore {
     /// Marks a task as done, which takes it off the list.
     func complete(_ task: TaskItem) {
         if state.activeID == task.id { deactivate() }
-        guard let index = state.tasks.firstIndex(where: { $0.id == task.id }) else { return }
+        guard let index = state.tasks.firstIndex(where: { $0.id == task.id }), state.tasks[index].isOpen else { return }
         now = Date()
         var completed = state.tasks[index]
         completed.completedAt = now
@@ -587,6 +587,9 @@ final class TaskStore {
         state = next
         startTicking()
     }
+
+    /// Until there is a store, which takes note of it.
+    static var isBackFromUpdate: Bool { UserDefaults.standard.object(forKey: restartKey) != nil }
 
     /// The app is about to be replaced by a newer version, which carries on with the timer.
     func prepareForRestart() {

@@ -13,6 +13,13 @@ targets:
       - path: TimeBlocks/AppIcon.icon
         type: file
         buildPhase: resources
+    dependencies:
+      - target: TimeBlocksCommand
+        embed: true
+        codeSign: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
     info:
       path: TimeBlocks/Info.plist
       properties:
@@ -29,6 +36,24 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.arthur109.timeblocks
         MARKETING_VERSION: "1.1.12"
         CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+  # The `timeblocks` command for terminals and agents. The app carries it and puts it in place.
+  TimeBlocksCommand:
+    type: tool
+    platform: macOS
+    sources:
+      - Command
+      - path: TimeBlocks/Command/CommandMessage.swift
+      - path: TimeBlocks/DurationText.swift
+    settings:
+      base:
+        PRODUCT_NAME: timeblocks
+        PRODUCT_MODULE_NAME: TimeBlocksCommand
+        PRODUCT_BUNDLE_IDENTIFIER: com.arthur109.timeblocks.command
+        SKIP_INSTALL: YES
         SWIFT_VERSION: "6.0"
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         CODE_SIGN_IDENTITY: "-"

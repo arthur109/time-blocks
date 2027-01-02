@@ -29,6 +29,8 @@ struct TaskList: View {
     let edit: (TaskItem) -> Void
     let showHistory: () -> Void
     let showPhone: () -> Void
+    let isFeedbackSent: Bool
+    let showFeedback: () -> Void
     @State private var hovered: UUID?
     @State private var drag: Drag?
     /// The task that was running when the list came up. It is shown first until the list
@@ -41,7 +43,6 @@ struct TaskList: View {
     private static let tipKey = "hasSeenCompleteTip"
     private static let headingHeight: CGFloat = 40
     private static let doneHeight: CGFloat = 72
-    private static let hintHeight: CGFloat = 72
     private static let barGap: CGFloat = 6
     private static let dividerHeight: CGFloat = 1
 
@@ -50,7 +51,7 @@ struct TaskList: View {
         let width = RowSize.panelWidth(for: tasks.map { ($0.title, TaskRow.trailingWidth(of: $0, in: store)) })
         let height = tasks.reduce(0) { $0 + TaskRow.height(of: $1, in: store, panelWidth: width) }
             + (store.isDoneForToday ? doneHeight : 0)
-            + (hint != nil ? hintHeight : 0)
+            + (hint != nil ? RowSize.height : 0)
             + (isDragging || !store.tomorrow.isEmpty ? headingHeight : 0)
             + barGap + dividerHeight + IconButton.barHeight
         return CGSize(width: width, height: height)
@@ -94,11 +95,12 @@ struct TaskList: View {
                     rows
                     if let hint {
                         Text(hint)
-                            .font(.system(size: 13))
-                            .multilineTextAlignment(.center)
+                            .font(.system(size: RowSize.text))
+                            // Or it would look like a task.
+                            .foregroundStyle(.secondary)
                             .padding(.horizontal, 10)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: Self.hintHeight)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(height: RowSize.height)
                             // The next one comes in once this one is gone.
                             .id(hint)
                             .transition(.asymmetric(
@@ -121,8 +123,12 @@ struct TaskList: View {
                 MoreMenu(hasTasks: !store.isEmpty, showHistory: showHistory).equatable()
             }
             .overlay {
-                if phoneOffer.isShown, hint == nil {
+                if hint != nil {
+                    // Only what to do next.
+                } else if phoneOffer.isShown {
                     PhoneOfferButton(isPanelOpen: phoneOffer.isPanelOpen, action: showPhone)
+                } else {
+                    FeedbackButton(isJustSent: isFeedbackSent, action: showFeedback)
                 }
             }
             .padding(.horizontal, 10 + PanelView.inset)

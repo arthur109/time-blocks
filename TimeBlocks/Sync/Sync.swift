@@ -362,6 +362,16 @@ final class Sync {
         try await send("PUT", "v1/session/push", body: Body(device: deviceID, startToken: start, activityToken: activity, sandbox: sandbox))
     }
 
+    /// Emails it to the developer. Besides the text, only the versions of the app and macOS are sent.
+    func sendFeedback(_ text: String, id: UUID) async throws {
+        let app = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        let system = ProcessInfo.processInfo.operatingSystemVersion
+        try await send("POST", "v1/feedback", body: [
+            "id": id.uuidString.lowercased(), "text": text, "app": app,
+            "system": "\(system.majorVersion).\(system.minorVersion).\(system.patchVersion)",
+        ])
+    }
+
     /// Call it with what a Live Activity shows, before changing what someone pressed there.
     func learn(_ shown: SyncRecords.Shown) {
         guard !needsSignIn else { return }

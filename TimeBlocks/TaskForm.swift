@@ -13,7 +13,7 @@ struct TaskForm: View {
     static let size = CGSize(width: 300, height: 104)
 
     /// Shown as the hint, and used when the time is left empty.
-    private static let defaultMinutes = 45
+    static let defaultMinutes = 45
 
     /// Nil when there is no list to go back to.
     let back: (() -> Void)?
@@ -137,10 +137,10 @@ struct TaskForm: View {
     }
 }
 
-private extension View {
+extension View {
     /// A placeholder that stays gray. The system's own turns nearly white on glass.
-    func hint(_ text: String, when isEmpty: Bool) -> some View {
-        overlay(alignment: .leading) {
+    func hint(_ text: String, when isEmpty: Bool, alignment: Alignment = .leading) -> some View {
+        overlay(alignment: alignment) {
             if isEmpty {
                 Text(text)
                     .opacity(0.3)

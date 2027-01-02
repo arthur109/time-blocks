@@ -105,23 +105,25 @@ struct PhoneView: View {
     let back: () -> Void
     @Environment(\.openURL) private var openURL
 
-    private static let code: CGFloat = 184
+    /// The links are short enough for 29 modules, so each is 5 whole points and stays crisp.
+    private static let code: CGFloat = 145
+    /// Four modules. Cameras find the code less easily with less empty space around it.
     private static let margin: CGFloat = 20
+    /// Makes the code as far from the back button as from the sides.
+    private static let gap: CGFloat = 8
 
-    static let size = CGSize(width: code + 2 * margin, height: IconButton.barHeight + code + margin)
+    static let size = CGSize(width: code + 2 * margin, height: IconButton.barHeight + gap + code + margin)
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: Self.gap) {
             IconButton(title: "Back", symbol: "chevron.left", size: 13, edge: .leading, action: back)
                 .keyboardShortcut(.cancelAction)
-                .padding(.horizontal, 10)
+                // In line with the code.
+                .padding(.horizontal, Self.margin - PanelView.inset)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: IconButton.barHeight)
             Button { openURL(link) } label: {
                 QRCode(text: link.absoluteString)
-                    .padding(14)
-                    // Cameras want it dark on light, also in dark mode.
-                    .background(.white, in: .rect(cornerRadius: 12))
                     .frame(width: Self.code, height: Self.code)
                     .contentShape(.rect)
             }
@@ -131,6 +133,7 @@ struct PhoneView: View {
     }
 }
 
+/// Only the modules, in the color of text, so it is light on dark in dark mode.
 private struct QRCode: View {
     private let image: CGImage?
 
@@ -138,12 +141,21 @@ private struct QRCode: View {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)
         filter.correctionLevel = "M"
-        image = filter.outputImage.flatMap { CIContext().createCGImage($0, from: $0.extent) }
+        let modules = CIFilter.falseColor()
+        modules.inputImage = filter.outputImage
+        modules.color0 = .black
+        modules.color1 = .clear
+        // Without the empty module the generator leaves on every side.
+        image = modules.outputImage.flatMap { CIContext().createCGImage($0, from: $0.extent.insetBy(dx: 1, dy: 1)) }
     }
 
     var body: some View {
         if let image {
-            Image(decorative: image, scale: 1).interpolation(.none).resizable().aspectRatio(contentMode: .fit)
+            Image(decorative: image, scale: 1)
+                .renderingMode(.template)
+                .interpolation(.none)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
         }
     }
 }

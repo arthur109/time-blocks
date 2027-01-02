@@ -4,6 +4,12 @@ A small time tracker that lives in the Mac menu bar. Add a task, say how long it
 
 [Download](https://github.com/arthur109/time-blocks/releases/latest/download/Time-Blocks.dmg), open the disk image and drag Time Blocks to Applications. It needs macOS 26 or later and keeps itself up to date.
 
+## For terminals and agents
+
+The app comes with a `timeblocks` command, and with a skill of the same name for OpenClaw, Claude Code, Codex and other agents that read `~/.agents/skills`. Both are put in place when the app opens, and stay as new as the app. Run `timeblocks help` to see what it does.
+
+The command is a link in `~/.local/bin`, and in Homebrew's folder or `/usr/local/bin` if that needs no password. Files of the same name that aren't from the app stay as they are, and so do skills you changed. If you remove either, it stays away.
+
 ## Building
 
 Run `xcodegen`, then open `TimeBlocks.xcodeproj`.

@@ -34,7 +34,7 @@ struct OnboardedPanel: View {
 /// The panel under the menu bar item. It slides between the task list and what opens over
 /// it: the form for adding or editing a task, and the history with each task's details.
 struct PanelView: View {
-    private enum Screen { case list, form, history, details, why, signIn, phone }
+    private enum Screen { case list, form, history, details, signIn, screenCheck, phone, feedback }
 
     /// Not the one that is shown while someone looks at the onboarding again.
     let ownStore: TaskStore
@@ -53,6 +53,7 @@ struct PanelView: View {
     @State private var formID = UUID()
     @State private var isDragging = false
     @State private var detailsHeight: CGFloat = 0
+    @State private var feedback = Feedback()
 
     /// Space between the panel's edge and its rows. The screens apply it at the sides, so
     /// they slide, and draw their divider, from edge to edge.
@@ -64,14 +65,15 @@ struct PanelView: View {
     /// everything in it has been brought back.
     private var hasList: Bool { onboarding.hint != nil || !store.isEmpty || store.isDoneForToday }
     private var screen: Screen {
-        if onboarding.step == .why { return .why }
-        if onboarding.step == .signIn || (onboarding.trial == nil && sync.needsSignIn) { return .signIn }
+        if onboarding.step == .why || (onboarding.trial == nil && sync.needsSignIn) { return .signIn }
+        if onboarding.step == .screen { return .screenCheck }
         return switch requested {
         case .form: .form
         case .details where viewing != nil: .details
         case .history where !store.history.isEmpty: .history
         case .phone: .phone
-        case .list, .history, .details, .why, .signIn: hasList ? .list : .form
+        case .feedback: .feedback
+        case .list, .history, .details, .signIn, .screenCheck: hasList ? .list : .form
         }
     }
 
@@ -79,13 +81,16 @@ struct PanelView: View {
         var size = switch screen {
         case .list: TaskList.size(in: store, isDragging: isDragging, hint: onboarding.hint)
         case .form: TaskForm.size
-        case .why: WhyView.size
-        case .signIn: SignInView.size(isAsking: sync.asksAboutTasks)
+        case .signIn: SignInView.size(isNew: onboarding.step == .why, sync: sync)
+        case .screenCheck: ScreenQuestion.size
         case .phone: PhoneView.size
+        case .feedback: FeedbackForm.size
         case .history: HistoryView.size(of: store.history, showsGraph: showsGraph)
         case .details: CGSize(width: viewing.map(TaskDetails.width) ?? 0, height: detailsHeight)
         }
-        if screen != .form { size.height = min(max(size.height, 114), screen == .list ? 400 : 480) }
+        if ![.form, .signIn, .screenCheck].contains(screen) {
+            size.height = min(max(size.height, 114), screen == .list ? 400 : 480)
+        }
         return size
     }
 
@@ -102,7 +107,9 @@ struct PanelView: View {
                     add: { openForm(nil) },
                     edit: { openForm($0) },
                     showHistory: showHistory,
-                    showPhone: { show(.phone) }
+                    showPhone: { show(.phone) },
+                    isFeedbackSent: feedback.isJustSent,
+                    showFeedback: { show(.feedback) }
                 )
                 .frame(width: size.width)
                 .transition(slide(from: .leading))
@@ -130,26 +137,30 @@ struct PanelView: View {
                 .frame(width: size.width, height: size.height)
                 .id(formID)
                 .transition(slide(from: .trailing))
-            case .why:
-                WhyView {
-                    let canSignIn = sync.isAvailable && (!sync.isSignedIn || onboarding.trial != nil)
-                    withAnimation(.quick) { onboarding.understood(canSignIn: canSignIn) }
-                }
-                .padding([.horizontal, .bottom], Self.inset)
-                .frame(width: size.width, height: size.height)
-                .transition(.opacity)
             case .signIn:
                 SignInView(
-                    next: { hasTasks in withAnimation(.quick) { onboarding.answeredSignIn(hasTasks: hasTasks) } },
+                    next: { hasTasks in withAnimation(.quick) { onboarding.understood(hasTasks: hasTasks) } },
                     store: ownStore
                 )
-                .padding([.horizontal, .bottom], Self.inset)
+                .frame(width: size.width, height: size.height)
+                .transition(slide(from: .leading))
+            case .screenCheck:
+                ScreenQuestion { isAllowed in
+                    withAnimation(.quick) {
+                        onboarding.answeredScreen(isAllowed: isAllowed, hasTasks: !ownStore.state.tasks.isEmpty)
+                    }
+                }
                 .frame(width: size.width, height: size.height)
                 .transition(slide(from: .trailing))
             case .phone:
                 PhoneView(link: phoneOffer.link, back: { show(.list) })
                     .padding(.horizontal, Self.inset)
                     .frame(width: size.width, height: size.height, alignment: .top)
+                    .transition(slide(from: .trailing))
+            case .feedback:
+                FeedbackForm(feedback: feedback, back: { show(.list) })
+                    .padding([.horizontal, .bottom], Self.inset)
+                    .frame(width: size.width, height: size.height)
                     .transition(slide(from: .trailing))
             case .history:
                 HistoryView(
